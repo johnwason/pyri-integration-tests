@@ -1,7 +1,7 @@
 # PyRI Integration Tests
 
 Integration and end-to-end tests for the PyRI Open Source Teach Pendant. The unit tests for each package live in that
-package's repository. This repository tests the packages working together:
+package's folder. This repository tests the packages working together:
 
 - **Service tests:** start `pyri-core` and the
   [Robot Raconteur mini training simulator](https://github.com/robotraconteur/robotraconteur-mini-training-sim) (UR5e
@@ -13,8 +13,9 @@ The tests run in podman, so the services and Robot Raconteur discovery stay off 
 
 ## Running the tests
 
-The tests need the PyRI repositories and `robotraconteur-mini-training-sim` next to this repository, as
-`pyri-cli`'s clone command lays them out. To run them in podman:
+The tests need the PyRI repositories (`pyri-core`, `pyri-robotics` and `pyri-vision`, from `pyri.repos` in
+pyri-core) and `robotraconteur-mini-training-sim` next to this repository, as in a development workspace. To run them
+in podman:
 
 ```sh
 podman/run_tests.sh            # pytest arguments may follow, for example -k sandbox
@@ -26,7 +27,7 @@ dependencies) if it does not exist, installs the repositories from read-only cop
 and `junit.xml`, are written to a new directory under `/tmp` (or `PYRI_TEST_OUT`); the script prints its location.
 
 The tests can also run without podman in an environment with the packages installed (`pip install -e` of each
-repository, then `pytest`). They use the services' fixed ports (59901-59906, 55906-55921) and the simulator's
+package, then `pytest`). They use the services' fixed ports (59901-59906, 55906-55921) and the simulator's
 (52511, 52521, 59823), so nothing else may be using them.
 
 ## Service tests

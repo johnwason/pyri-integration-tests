@@ -1,9 +1,9 @@
 #!/bin/sh
 # Run the integration tests in a podman container with no network access.
 #
-# The PyRI repositories and robotraconteur-mini-training-sim are expected next to this repository (as pyri-cli's
-# clone command lays them out). Each is mounted read-only and installed in the container from a copy, with no
-# network: the image (podman/Containerfile) has all the third-party dependencies.
+# The PyRI repositories (pyri.repos in pyri-core) and robotraconteur-mini-training-sim are expected next to this
+# repository, as in a development workspace. Each package is mounted read-only and installed in the container from a
+# copy, with no network: the image (podman/Containerfile) has all the third-party dependencies.
 #
 # Usage: podman/run_tests.sh [--browser] [pytest arguments]
 #   --browser  Also run the WebUI tests (tests/browser) in Chromium. This first sets up the WebUI static data
@@ -51,10 +51,23 @@ if [ "${REBUILD_IMAGE:-0}" = 1 ] || ! podman image exists "$image"; then
     podman build --build-arg "PYTHON_VERSION=$py" --target "$target" -t "$image" -f "$here/Containerfile" "$here"
 fi
 
+# The folder of a package: in one of the multi-package repositories (pyri-core, pyri-robotics, pyri-vision), or a
+# repository of its own (robotraconteur-mini-training-sim, pyri-integration-tests)
+package_dir() {
+    for d in "$src/pyri-core/$1" "$src/pyri-robotics/$1" "$src/pyri-vision/$1" "$src/$1"; do
+        if [ -f "$d/pyproject.toml" ]; then
+            echo "$d"
+            return
+        fi
+    done
+    echo "Package $1 not found in $src (expected the repositories of pyri.repos in pyri-core)" >&2
+    exit 1
+}
+
 mounts() {
     for p in "$@"; do
-        [ -d "$src/$p" ] || { echo "Missing repository: $src/$p" >&2; exit 1; }
-        printf ' -v %s:/src/%s:ro,Z' "$src/$p" "$p"
+        d="$(package_dir "$p")"
+        printf ' -v %s:/src/%s:ro,Z' "$d" "$p"
     done
 }
 
