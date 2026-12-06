@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir --root-user-action=ignore \
         # PyRI runtime dependencies
         RobotRaconteur RobotRaconteurCompanion numpy PyYAML yamale typedload ifaddr platformdirs pkginfo \
         general-robotics-toolbox SQLAlchemy RestrictedPython quickjs-ng scipy toppra \
-        opencv-contrib-python-headless shapely sanic \
+        opencv-contrib-python-headless shapely sanic drekar-launch drekar-launch-process \
         # The mini training simulator
         robotraconteur-abstract-robot pillow "PySide6-Addons>=6.6" "robotraconteur-mini-training-sim-assets~=0.1" \
         # Tests
