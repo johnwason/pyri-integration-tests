@@ -1,0 +1,262 @@
+"""End-to-end tests of the WebUI in Chromium: the WebUI's Python code runs in Pyodide in the browser and talks to the
+PyRI services and the simulator through Robot Raconteur"""
+
+import json
+import re
+
+import numpy as np
+from playwright.sync_api import expect
+
+import pyri_test_util as util
+
+PANELS = ["Welcome", "Devices", "Procedures", "Globals", "Output", "Main", "Jogging", "Cameras"]
+
+
+def open_panel(page, name):
+    page.locator(".lm_tab", has_text=re.compile(f"^\\s*{re.escape(name)}\\s*$")).first.click()
+
+
+def visible_button(page, name):
+    return page.locator("button:visible", has_text=re.compile(f"^\\s*{re.escape(name)}\\s*$")).first
+
+
+def answer_prompt(page, answer, delay_ms=0):
+    """Answer the WebUI's in-page prompt dialog (pyri.webui_browser.dialogs)"""
+    dialog = page.locator(".pyri-dialog-prompt")
+    expect(dialog).to_be_visible(timeout=30000)
+    if delay_ms:
+        page.wait_for_timeout(delay_ms)
+    dialog.locator(".pyri-dialog-input").fill(answer)
+    dialog.locator(".pyri-dialog-ok").click()
+    expect(dialog).to_have_count(0)
+
+
+def editor_frame(page, html_name):
+    """The newest editor iframe (pyri_editor.html or pyri_blockly_workspace.html)"""
+    def find():
+        frames = [f for f in page.frames if f.url.endswith(html_name)]
+        return frames[-1] if frames else None
+    frame = None
+    for _ in range(100):
+        frame = find()
+        if frame is not None:
+            break
+        page.wait_for_timeout(200)
+    assert frame is not None, f"No {html_name} frame"
+    return frame
+
+
+def test_webui_loads(webui):
+    for name in PANELS:
+        expect(webui.locator(".lm_tab", has_text=name).first).to_be_visible()
+    assert webui.page_errors == []
+
+
+def test_devices_panel(webui):
+    open_panel(webui, "Devices")
+    for name in ["variable_storage", "sandbox", "robotics_motion"]:
+        expect(webui.get_by_text(name, exact=True).first).to_be_visible(timeout=30000)
+
+
+def test_devices_panel_status(webui, sim_devices):
+    """The Devices panel fills in each device's name, types and status after it adds the row"""
+    open_panel(webui, "Devices")
+    row = webui.locator("#device_list_table tbody tr", has_text="ur5e_robot")
+    expect(row).to_have_count(1, timeout=30000)
+    expect(row.locator(".device_status_text_ready")).to_have_count(1, timeout=30000)
+    expect(row).to_contain_text("Robot", timeout=30000)
+
+
+def test_program_main_highlight(webui):
+    """The Main panel highlights the program's current step (the start marker, before the program runs) from the
+    program master state"""
+    open_panel(webui, "Main")
+    start = webui.locator("#program_main_panel .card-body", has_text="Start").first
+    expect(start).to_have_class(re.compile(r"\bbg-(info|success|warning|danger)\b"), timeout=30000)
+
+
+def test_add_device(webui, pyri_core):
+    """Add the simulator's gripper with the Add Device dialog"""
+    if "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}:
+        pyri_core.remove_device("tool")
+    open_panel(webui, "Devices")
+    visible_button(webui, "Add Device").click()
+    row = webui.locator("#add-device-modal tr", has_text="ur5e_gripper")
+    expect(row).to_be_visible(timeout=60000)
+    row.locator(".device_panel_add_device").click()
+    answer_prompt(webui, "tool")
+    util.wait_for(lambda: "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}, timeout=30,
+                  message="the device was not added")
+    expect(webui.get_by_text("ur5e_gripper", exact=True).first).to_be_visible(timeout=30000)
+
+
+def test_pyri_procedure(webui):
+    """Create a PyRI procedure in the editor, save it and run it, and see its output in the Output panel"""
+    open_panel(webui, "Procedures")
+    visible_button(webui, "New PyRI").click()
+    # The dialog is in the page and does not block JavaScript, so the connections to the services stay up while the
+    # user types (window.prompt blocked them)
+    answer_prompt(webui, "webui_pyri_test", delay_ms=5000)
+    frame = editor_frame(webui, "/pyri_editor.html")
+    frame.wait_for_function("editorReady()", timeout=60000)
+    frame.evaluate("src => setValue(src)",
+                   "def webui_pyri_test():\n    print(\"hello from \" + \"the PyRI editor\")\n")
+    visible_button(webui, "Save").click()
+    webui.wait_for_timeout(1000)
+    visible_button(webui, "Run").click()
+    open_panel(webui, "Output")
+    expect(webui.get_by_text("hello from the PyRI editor").first).to_be_visible(timeout=60000)
+
+
+def test_blockly_procedure(webui):
+    """Create a Blockly procedure in the Blockly editor (Blockly 13 in the browser), save and run it: the sandbox
+    compiles it with QuickJS"""
+    open_panel(webui, "Procedures")
+    visible_button(webui, "New Blockly").click()
+    answer_prompt(webui, "webui_blockly_test")
+    frame = editor_frame(webui, "/pyri_blockly_workspace.html")
+    frame.wait_for_function("blocklyReady()", timeout=60000)
+    procedure = {"blocks": {"languageVersion": 0, "blocks": [{
+        "type": "procedures_defnoreturn", "id": "proc", "x": 20, "y": 20,
+        "fields": {"NAME": "webui_blockly_test"},
+        "inputs": {"STACK": {"block": {
+            "type": "text_print", "id": "print",
+            "inputs": {"TEXT": {"shadow": {"type": "text", "id": "text",
+                                           "fields": {"TEXT": "hello from the Blockly editor"}}}}}}},
+    }]}}
+    frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
+    # The block is in the workspace, rendered by Blockly
+    expect(frame.locator(".blocklyText", has_text="hello from the Blockly editor").first).to_be_visible()
+    visible_button(webui, "Save").click()
+    webui.wait_for_timeout(1000)
+    visible_button(webui, "Run").click()
+    open_panel(webui, "Output")
+    expect(webui.get_by_text("hello from the Blockly editor").first).to_be_visible(timeout=60000)
+
+
+def test_jog_robot(webui, sim_devices, mini_sim):
+    """Jog joint 1 of the simulator robot from the Jogging panel"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+    webui.wait_for_timeout(1000)
+
+    def joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    before = joint_1()
+    visible_button(webui, "J1+").hover()
+    webui.mouse.down()
+    webui.wait_for_timeout(2000)
+    webui.mouse.up()
+    util.wait_for(lambda: joint_1() > before + 1.0, timeout=15,
+                  message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})")
+
+
+
+def test_jog_panel_position(webui, sim_devices, mini_sim):
+    """The Jogging panel shows the robot's current joint angles and tool position, and updates them as it moves"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+
+    def sim_joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    def shown_joint_1():
+        try:
+            return float(webui.locator("#joint_pos_0").first.text_content())
+        except ValueError:
+            return None
+
+    def shown_tcp():
+        return webui.locator("td", has_text=re.compile(r"^\s*\[")).nth(1).text_content().strip()
+
+    util.wait_for(lambda: shown_joint_1() is not None and abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=30,
+                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    tcp_before = shown_tcp()
+    visible_button(webui, "J1+").hover()
+    webui.mouse.down()
+    webui.wait_for_timeout(2000)
+    webui.mouse.up()
+    webui.wait_for_timeout(1000)
+    util.wait_for(lambda: abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=15,
+                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    assert shown_tcp() != tcp_before, f"The tool position shown did not change: {tcp_before}"
+
+
+def test_jog_robot_touch(webui, sim_devices, mini_sim):
+    """Jog joint 1 by holding J1- on a touchscreen: the robot moves while the button is held and stops when it is
+    released, and a long press does not open the context menu"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+    webui.wait_for_timeout(1000)
+
+    def joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    # Whether each contextmenu event was cancelled, seen after the page's handlers ran
+    webui.evaluate("""() => {
+        window.pyriTestContextMenus = [];
+        window.addEventListener("contextmenu", e => window.pyriTestContextMenus.push(e.defaultPrevented));
+    }""")
+    cdp = webui.context.new_cdp_session(webui)
+    cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+    try:
+        box = visible_button(webui, "J1-").bounding_box()
+        point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2, "id": 1}
+        before = joint_1()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        # The robot moves while the button is held, before it is released
+        util.wait_for(lambda: joint_1() < before - 1.0, timeout=15,
+                      message=f"joint 1 did not move while the button was held (was {before:.2f} degrees, "
+                              f"now {joint_1():.2f})")
+        webui.wait_for_timeout(1500)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finally:
+        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
+        cdp.detach()
+    # It stops when released
+    webui.wait_for_timeout(1000)
+    stopped = joint_1()
+    webui.wait_for_timeout(1000)
+    assert abs(joint_1() - stopped) < 0.2, f"joint 1 kept moving after release ({stopped:.2f} -> {joint_1():.2f})"
+    # A long press may fire contextmenu: the jog button cancels it, so no menu opens
+    context_menus = webui.evaluate("window.pyriTestContextMenus")
+    assert all(context_menus), f"A context menu was not cancelled: {context_menus}"
+
+
+def test_camera_view(webui, sim_devices, pyri_logs):
+    """Open the simulator camera in the Cameras panel and see an image"""
+    open_panel(webui, "Cameras")
+    visible_button(webui, "Refresh Table").click()
+    row = webui.locator("tr:visible", has_text="camera").filter(has=webui.locator(".camera_list_open")).first
+    expect(row).to_be_visible(timeout=60000)
+    row.locator(".camera_list_open").click()
+    # The frames are drawn with PixiJS in a canvas (pyri_image_view.js)
+    view = webui.locator(".pyri-image-view:visible").first
+    expect(view.locator("canvas")).to_be_visible(timeout=60000)
+    # Several new frames, at the camera's resolution
+    webui.wait_for_function("el => el.pyriImageView && el.pyriImageView.frames >= 5 && el.pyriImageView.imageWidth > 100",
+                            arg=view.element_handle(), timeout=60000)
+    # The frame rate the viewer shows, for the logs
+    frames_before = view.evaluate("el => el.pyriImageView.frames")
+    webui.wait_for_timeout(5000)
+    fps = (view.evaluate("el => el.pyriImageView.frames") - frames_before) / 5
+    size = view.evaluate("el => [el.pyriImageView.imageWidth, el.pyriImageView.imageHeight]")
+    (pyri_logs / "camera_view.txt").write_text(f"{fps:.1f} frames/s shown, image {size[0]}x{size[1]}\n")
+    webui.screenshot(path=pyri_logs / "camera_view.png")
+
+
+def test_no_console_tracebacks(webui):
+    """No Python tracebacks were printed to the browser console by the tests above (the WebUI prints the exceptions
+    it catches)"""
+    tracebacks = [m for m in webui.console_messages if "Traceback (most recent call last)" in m]
+    assert tracebacks == [], f"{len(tracebacks)} tracebacks in the browser console: see browser_console_test_webui.txt"
