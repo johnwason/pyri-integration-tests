@@ -32,6 +32,8 @@ fi
 PACKAGES="pyri-common pyri-variable-storage pyri-device-manager pyri-devices-states pyri-sandbox pyri-program-master
 pyri-robotics pyri-vision pyri-core robotraconteur-mini-training-sim pyri-integration-tests"
 BROWSER_PACKAGES="pyri-common pyri-webui-browser pyri-robotics-browser pyri-vision-browser"
+# The packages whose webui_resources.json declare the browser packages and the JavaScript packages
+DECLARING_PACKAGES="pyri-webui-resources pyri-webui-server pyri-robotics pyri-vision"
 
 if [ $browser = 1 ]; then
     image="localhost/pyri-integration-tests:py$py-browser"
@@ -70,10 +72,14 @@ if [ $browser = 1 ]; then
     mkdir -p "$static"
     echo "Setting up the WebUI static data directory $static"
     # shellcheck disable=SC2046
-    podman run --rm $(mounts $BROWSER_PACKAGES pyri-webui-resources) -v "$static:/static:Z" \
-        -e PACKAGES="$BROWSER_PACKAGES pyri-webui-resources" "$image" sh -euc "$COPY_SOURCES"'
+    # The server packages declare what the browser needs (webui_resources.json), so they are installed (without
+    # their dependencies: only the declarations are read). The local browser packages replace the declared ones.
+    # shellcheck disable=SC2086
+    podman run --rm $(mounts $BROWSER_PACKAGES $DECLARING_PACKAGES) -v "$static:/static:Z" \
+        -e PACKAGES="$BROWSER_PACKAGES $DECLARING_PACKAGES" -e DECLARING_PACKAGES="$DECLARING_PACKAGES" "$image" \
+        sh -euc "$COPY_SOURCES"'
         pip install --quiet --root-user-action=ignore --disable-pip-version-check --no-deps --no-build-isolation \
-            ./pyri-webui-resources
+            $(for p in $DECLARING_PACKAGES; do echo "./$p"; done)
         pyri-webui-install --static-data-dir /static ./pyri-common ./pyri-webui-browser ./pyri-robotics-browser \
             ./pyri-vision-browser -- --no-build-isolation --disable-pip-version-check --quiet
     '
