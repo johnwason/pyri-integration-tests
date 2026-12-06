@@ -148,3 +148,10 @@ def test_camera_view(webui, sim_devices):
     img = webui.locator("img[src^='data:image/jpeg']:visible").first
     expect(img).to_be_visible(timeout=60000)
     webui.wait_for_function("img => img.complete && img.naturalWidth > 100", arg=img.element_handle(), timeout=30000)
+
+
+def test_no_console_tracebacks(webui):
+    """No Python tracebacks were printed to the browser console by the tests above (the WebUI prints the exceptions
+    it catches)"""
+    tracebacks = [m for m in webui.console_messages if "Traceback (most recent call last)" in m]
+    assert tracebacks == [], f"{len(tracebacks)} tracebacks in the browser console: see browser_console_test_webui.txt"

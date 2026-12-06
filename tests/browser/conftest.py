@@ -38,11 +38,13 @@ def webui_url(pyri_core):
 def webui(browser, webui_url, pyri_logs, request):
     """A page with the WebUI loaded (Pyodide started and the panels shown). Shared by the tests of a module.
 
-    page_errors: uncaught JavaScript errors. The browser console goes to browser_console_<module>.txt in the logs."""
+    page_errors: uncaught JavaScript errors. console_messages: the console messages, "[type] text". The browser
+    console goes to browser_console_<module>.txt in the logs."""
     context = browser.new_context(viewport={"width": 1400, "height": 900})
     page = context.new_page()
     console = []
     page.page_errors = []
+    page.console_messages = console
     page.on("console", lambda m: console.append(f"[{m.type}] {m.text}"))
     page.on("pageerror", lambda e: (page.page_errors.append(str(e)), console.append(f"[pageerror] {e}")))
     try:
