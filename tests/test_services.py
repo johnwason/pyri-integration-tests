@@ -28,6 +28,21 @@ def test_sim_devices_added(sim_devices):
         assert str(active[local_name].device.name) == device_name
 
 
+
+def test_devices_states_wire(sim_devices):
+    """The devices states service streams its state on the devices_states wire, and reports its update rate"""
+    devices_states = util.connect(util.DEVICES_STATES_URL)
+    wire = devices_states.devices_states.Connect()
+    try:
+        first = util.wait_for(lambda: wire.InValueValid and wire.InValue.seqno, timeout=10,
+                              message="no value received on the devices_states wire")
+        util.wait_for(lambda: wire.InValue.seqno > first, timeout=10, message="the devices_states wire stopped")
+        assert set(util.SIM_DEVICES) <= set(wire.InValue.devices_states)
+    finally:
+        wire.Close()
+    assert devices_states.isoch_info.update_rate == 10.0
+
+
 def test_variable_storage(variable_storage):
     util.add_global(variable_storage, "test_number", "double", np.array([1.5]))
     util.add_global(variable_storage, "test_string", "string", "hello")
