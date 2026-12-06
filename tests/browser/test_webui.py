@@ -138,16 +138,26 @@ def test_jog_robot(webui, sim_devices, mini_sim):
                   message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})")
 
 
-def test_camera_view(webui, sim_devices):
+def test_camera_view(webui, sim_devices, pyri_logs):
     """Open the simulator camera in the Cameras panel and see an image"""
     open_panel(webui, "Cameras")
     visible_button(webui, "Refresh Table").click()
     row = webui.locator("tr:visible", has_text="camera").filter(has=webui.locator(".camera_list_open")).first
     expect(row).to_be_visible(timeout=60000)
     row.locator(".camera_list_open").click()
-    img = webui.locator("img[src^='data:image/jpeg']:visible").first
-    expect(img).to_be_visible(timeout=60000)
-    webui.wait_for_function("img => img.complete && img.naturalWidth > 100", arg=img.element_handle(), timeout=30000)
+    # The frames are drawn with PixiJS in a canvas (pyri_image_view.js)
+    view = webui.locator(".pyri-image-view:visible").first
+    expect(view.locator("canvas")).to_be_visible(timeout=60000)
+    # Several new frames, at the camera's resolution
+    webui.wait_for_function("el => el.pyriImageView && el.pyriImageView.frames >= 5 && el.pyriImageView.imageWidth > 100",
+                            arg=view.element_handle(), timeout=60000)
+    # The frame rate the viewer shows, for the logs
+    frames_before = view.evaluate("el => el.pyriImageView.frames")
+    webui.wait_for_timeout(5000)
+    fps = (view.evaluate("el => el.pyriImageView.frames") - frames_before) / 5
+    size = view.evaluate("el => [el.pyriImageView.imageWidth, el.pyriImageView.imageHeight]")
+    (pyri_logs / "camera_view.txt").write_text(f"{fps:.1f} frames/s shown, image {size[0]}x{size[1]}\n")
+    webui.screenshot(path=pyri_logs / "camera_view.png")
 
 
 def test_no_console_tracebacks(webui):
