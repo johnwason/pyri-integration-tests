@@ -138,6 +138,51 @@ def test_jog_robot(webui, sim_devices, mini_sim):
                   message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})")
 
 
+
+def test_jog_robot_touch(webui, sim_devices, mini_sim):
+    """Jog joint 1 by holding J1- on a touchscreen: the robot moves while the button is held and stops when it is
+    released, and a long press does not open the context menu"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+    webui.wait_for_timeout(1000)
+
+    def joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    # Whether each contextmenu event was cancelled, seen after the page's handlers ran
+    webui.evaluate("""() => {
+        window.pyriTestContextMenus = [];
+        window.addEventListener("contextmenu", e => window.pyriTestContextMenus.push(e.defaultPrevented));
+    }""")
+    cdp = webui.context.new_cdp_session(webui)
+    cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+    try:
+        box = visible_button(webui, "J1-").bounding_box()
+        point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2, "id": 1}
+        before = joint_1()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        # The robot moves while the button is held, before it is released
+        util.wait_for(lambda: joint_1() < before - 1.0, timeout=15,
+                      message=f"joint 1 did not move while the button was held (was {before:.2f} degrees, "
+                              f"now {joint_1():.2f})")
+        webui.wait_for_timeout(1500)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finally:
+        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
+        cdp.detach()
+    # It stops when released
+    webui.wait_for_timeout(1000)
+    stopped = joint_1()
+    webui.wait_for_timeout(1000)
+    assert abs(joint_1() - stopped) < 0.2, f"joint 1 kept moving after release ({stopped:.2f} -> {joint_1():.2f})"
+    # A long press may fire contextmenu: the jog button cancels it, so no menu opens
+    context_menus = webui.evaluate("window.pyriTestContextMenus")
+    assert all(context_menus), f"A context menu was not cancelled: {context_menus}"
+
+
 def test_camera_view(webui, sim_devices, pyri_logs):
     """Open the simulator camera in the Cameras panel and see an image"""
     open_panel(webui, "Cameras")
