@@ -103,6 +103,41 @@ def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
     np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
 
 
+
+def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
+    """Cartesian jogging through the robotics jog service moves the robot, and stop_joints stops it"""
+    from pyri.device_manager_client import DeviceManagerClient
+    # Start from a pose with room to move up
+    util.add_procedure(variable_storage, "test_jog_start", "\n".join([
+        "def test_jog_start():",
+        "    robot_movej([10.0, -80.0, 80.0, -90.0, -80.0, 15.0], 100, True)",
+    ]), "pyri")
+    util.run_procedure(sandbox, "test_jog_start", timeout=120)
+
+    d = DeviceManagerClient(util.DEVICE_MANAGER_URL, autoconnect=False)
+    d.refresh_devices(5)
+    d.connect_device("robotics_jog")
+    jog_service = util.wait_for(lambda: d.get_device_client("robotics_jog", 1), timeout=30,
+                                message="could not connect to the robotics jog service")
+    jog = jog_service.get_jog("robot")
+    jog.setf_jog_mode()
+    # SpatialVelocity: angular x,y,z then linear x,y,z
+    node = RR.RobotRaconteurNode.s
+    vel_dtype = node.GetNamedArrayDType("com.robotraconteur.geometry.SpatialVelocity", jog_service)
+    vel_up = node.ArrayToNamedArray(np.array([0, 0, 0, 0, 0, 1], dtype=np.float64), vel_dtype)
+
+    q0 = _sim_joint_position(mini_sim)
+    for _ in range(50):
+        jog.jog_cartesian(vel_up, 50, "robot")
+        time.sleep(0.01)
+    jog.stop_joints()
+    time.sleep(0.5)
+    q1 = _sim_joint_position(mini_sim)
+    assert np.max(np.abs(q1 - q0)) > 0.5, f"The robot did not move: {q0} -> {q1}"
+    time.sleep(0.5)
+    np.testing.assert_allclose(_sim_joint_position(mini_sim), q1, atol=0.1)
+
+
 def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
     """The same through a Blockly procedure, using the PyRI robotics blocks"""
     target = [0.0, -90.0, 90.0, -90.0, -90.0, 0.0]
