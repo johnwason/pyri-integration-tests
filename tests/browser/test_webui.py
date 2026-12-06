@@ -58,6 +58,23 @@ def test_devices_panel(webui):
         expect(webui.get_by_text(name, exact=True).first).to_be_visible(timeout=30000)
 
 
+def test_devices_panel_status(webui, sim_devices):
+    """The Devices panel fills in each device's name, types and status after it adds the row"""
+    open_panel(webui, "Devices")
+    row = webui.locator("#device_list_table tbody tr", has_text="ur5e_robot")
+    expect(row).to_have_count(1, timeout=30000)
+    expect(row.locator(".device_status_text_ready")).to_have_count(1, timeout=30000)
+    expect(row).to_contain_text("Robot", timeout=30000)
+
+
+def test_program_main_highlight(webui):
+    """The Main panel highlights the program's current step (the start marker, before the program runs) from the
+    program master state"""
+    open_panel(webui, "Main")
+    start = webui.locator("#program_main_panel .card-body", has_text="Start").first
+    expect(start).to_have_class(re.compile(r"\bbg-(info|success|warning|danger)\b"), timeout=30000)
+
+
 def test_add_device(webui, pyri_core):
     """Add the simulator's gripper with the Add Device dialog"""
     if "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}:
