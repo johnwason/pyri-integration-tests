@@ -139,6 +139,39 @@ def test_jog_robot(webui, sim_devices, mini_sim):
 
 
 
+def test_jog_panel_position(webui, sim_devices, mini_sim):
+    """The Jogging panel shows the robot's current joint angles and tool position, and updates them as it moves"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+
+    def sim_joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    def shown_joint_1():
+        try:
+            return float(webui.locator("#joint_pos_0").first.text_content())
+        except ValueError:
+            return None
+
+    def shown_tcp():
+        return webui.locator("td", has_text=re.compile(r"^\s*\[")).nth(1).text_content().strip()
+
+    util.wait_for(lambda: shown_joint_1() is not None and abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=30,
+                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    tcp_before = shown_tcp()
+    visible_button(webui, "J1+").hover()
+    webui.mouse.down()
+    webui.wait_for_timeout(2000)
+    webui.mouse.up()
+    webui.wait_for_timeout(1000)
+    util.wait_for(lambda: abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=15,
+                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    assert shown_tcp() != tcp_before, f"The tool position shown did not change: {tcp_before}"
+
+
 def test_jog_robot_touch(webui, sim_devices, mini_sim):
     """Jog joint 1 by holding J1- on a touchscreen: the robot moves while the button is held and stops when it is
     released, and a long press does not open the context menu"""
