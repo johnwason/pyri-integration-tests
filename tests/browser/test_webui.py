@@ -1,0 +1,150 @@
+"""End-to-end tests of the WebUI in Chromium: the WebUI's Python code runs in Pyodide in the browser and talks to the
+PyRI services and the simulator through Robot Raconteur"""
+
+import json
+import re
+
+import numpy as np
+from playwright.sync_api import expect
+
+import pyri_test_util as util
+
+PANELS = ["Welcome", "Devices", "Procedures", "Globals", "Output", "Main", "Jogging", "Cameras"]
+
+
+def open_panel(page, name):
+    page.locator(".lm_tab", has_text=re.compile(f"^\\s*{re.escape(name)}\\s*$")).first.click()
+
+
+def visible_button(page, name):
+    return page.locator("button:visible", has_text=re.compile(f"^\\s*{re.escape(name)}\\s*$")).first
+
+
+def answer_prompt(page, answer, delay_ms=0):
+    """Answer the WebUI's in-page prompt dialog (pyri.webui_browser.dialogs)"""
+    dialog = page.locator(".pyri-dialog-prompt")
+    expect(dialog).to_be_visible(timeout=30000)
+    if delay_ms:
+        page.wait_for_timeout(delay_ms)
+    dialog.locator(".pyri-dialog-input").fill(answer)
+    dialog.locator(".pyri-dialog-ok").click()
+    expect(dialog).to_have_count(0)
+
+
+def editor_frame(page, html_name):
+    """The newest editor iframe (pyri_editor.html or pyri_blockly_workspace.html)"""
+    def find():
+        frames = [f for f in page.frames if f.url.endswith(html_name)]
+        return frames[-1] if frames else None
+    frame = None
+    for _ in range(100):
+        frame = find()
+        if frame is not None:
+            break
+        page.wait_for_timeout(200)
+    assert frame is not None, f"No {html_name} frame"
+    return frame
+
+
+def test_webui_loads(webui):
+    for name in PANELS:
+        expect(webui.locator(".lm_tab", has_text=name).first).to_be_visible()
+    assert webui.page_errors == []
+
+
+def test_devices_panel(webui):
+    open_panel(webui, "Devices")
+    for name in ["variable_storage", "sandbox", "robotics_motion"]:
+        expect(webui.get_by_text(name, exact=True).first).to_be_visible(timeout=30000)
+
+
+def test_add_device(webui, pyri_core):
+    """Add the simulator's gripper with the Add Device dialog"""
+    if "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}:
+        pyri_core.remove_device("tool")
+    open_panel(webui, "Devices")
+    visible_button(webui, "Add Device").click()
+    row = webui.locator("#add-device-modal tr", has_text="ur5e_gripper")
+    expect(row).to_be_visible(timeout=60000)
+    row.locator(".device_panel_add_device").click()
+    answer_prompt(webui, "tool")
+    util.wait_for(lambda: "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}, timeout=30,
+                  message="the device was not added")
+    expect(webui.get_by_text("ur5e_gripper", exact=True).first).to_be_visible(timeout=30000)
+
+
+def test_pyri_procedure(webui):
+    """Create a PyRI procedure in the editor, save it and run it, and see its output in the Output panel"""
+    open_panel(webui, "Procedures")
+    visible_button(webui, "New PyRI").click()
+    # The dialog is in the page and does not block JavaScript, so the connections to the services stay up while the
+    # user types (window.prompt blocked them)
+    answer_prompt(webui, "webui_pyri_test", delay_ms=5000)
+    frame = editor_frame(webui, "/pyri_editor.html")
+    frame.wait_for_function("editorReady()", timeout=60000)
+    frame.evaluate("src => setValue(src)",
+                   "def webui_pyri_test():\n    print(\"hello from \" + \"the PyRI editor\")\n")
+    visible_button(webui, "Save").click()
+    webui.wait_for_timeout(1000)
+    visible_button(webui, "Run").click()
+    open_panel(webui, "Output")
+    expect(webui.get_by_text("hello from the PyRI editor").first).to_be_visible(timeout=60000)
+
+
+def test_blockly_procedure(webui):
+    """Create a Blockly procedure in the Blockly editor (Blockly 13 in the browser), save and run it: the sandbox
+    compiles it with QuickJS"""
+    open_panel(webui, "Procedures")
+    visible_button(webui, "New Blockly").click()
+    answer_prompt(webui, "webui_blockly_test")
+    frame = editor_frame(webui, "/pyri_blockly_workspace.html")
+    frame.wait_for_function("blocklyReady()", timeout=60000)
+    procedure = {"blocks": {"languageVersion": 0, "blocks": [{
+        "type": "procedures_defnoreturn", "id": "proc", "x": 20, "y": 20,
+        "fields": {"NAME": "webui_blockly_test"},
+        "inputs": {"STACK": {"block": {
+            "type": "text_print", "id": "print",
+            "inputs": {"TEXT": {"shadow": {"type": "text", "id": "text",
+                                           "fields": {"TEXT": "hello from the Blockly editor"}}}}}}},
+    }]}}
+    frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
+    # The block is in the workspace, rendered by Blockly
+    expect(frame.locator(".blocklyText", has_text="hello from the Blockly editor").first).to_be_visible()
+    visible_button(webui, "Save").click()
+    webui.wait_for_timeout(1000)
+    visible_button(webui, "Run").click()
+    open_panel(webui, "Output")
+    expect(webui.get_by_text("hello from the Blockly editor").first).to_be_visible(timeout=60000)
+
+
+def test_jog_robot(webui, sim_devices, mini_sim):
+    """Jog joint 1 of the simulator robot from the Jogging panel"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Enable Jog").click()
+    webui.wait_for_timeout(1000)
+
+    def joint_1():
+        return float(np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position[0]))
+
+    before = joint_1()
+    visible_button(webui, "J1+").hover()
+    webui.mouse.down()
+    webui.wait_for_timeout(2000)
+    webui.mouse.up()
+    util.wait_for(lambda: joint_1() > before + 1.0, timeout=15,
+                  message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})")
+
+
+def test_camera_view(webui, sim_devices):
+    """Open the simulator camera in the Cameras panel and see an image"""
+    open_panel(webui, "Cameras")
+    visible_button(webui, "Refresh Table").click()
+    row = webui.locator("tr:visible", has_text="camera").filter(has=webui.locator(".camera_list_open")).first
+    expect(row).to_be_visible(timeout=60000)
+    row.locator(".camera_list_open").click()
+    img = webui.locator("img[src^='data:image/jpeg']:visible").first
+    expect(img).to_be_visible(timeout=60000)
+    webui.wait_for_function("img => img.complete && img.naturalWidth > 100", arg=img.element_handle(), timeout=30000)

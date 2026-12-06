@@ -5,11 +5,16 @@
 # clone command lays them out). Each is mounted read-only and installed in the container from a copy, with no
 # network: the image (podman/Containerfile) has all the third-party dependencies.
 #
-# Usage: podman/run_tests.sh [pytest arguments]
+# Usage: podman/run_tests.sh [--browser] [pytest arguments]
+#   --browser  Also run the WebUI tests (tests/browser) in Chromium. This first sets up the WebUI static data
+#              directory (Pyodide, the JavaScript packages and the browser wheels) with pyri-webui-install, in a
+#              container with network access; the tests then run with no network, as before.
 # Environment:
 #   PYTHON_VERSION  Python version of the image (default 3.14). The image is built if it does not exist.
 #   PYRI_SRC_DIR    Directory with the repositories (default: the parent of this repository)
 #   PYRI_TEST_OUT   Directory for the logs (default: a new directory under /tmp)
+#   PYRI_WEBUI_STATIC  WebUI static data directory for --browser (default /tmp/pyri-integration-tests-webui-static;
+#                   kept between runs, so the downloads are reused)
 #   REBUILD_IMAGE   Set to 1 to rebuild the image
 set -eu
 
@@ -17,32 +22,67 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(dirname "$here")"
 src="${PYRI_SRC_DIR:-$(dirname "$repo")}"
 py="${PYTHON_VERSION:-3.14}"
-image="localhost/pyri-integration-tests:py$py"
-out="${PYRI_TEST_OUT:-$(mktemp -d /tmp/pyri-integration-tests.XXXXXX)}"
-mkdir -p "$out"
+
+browser=0
+if [ "${1:-}" = "--browser" ]; then
+    browser=1
+    shift
+fi
 
 PACKAGES="pyri-common pyri-variable-storage pyri-device-manager pyri-devices-states pyri-sandbox pyri-program-master
 pyri-robotics pyri-vision pyri-core robotraconteur-mini-training-sim pyri-integration-tests"
+BROWSER_PACKAGES="pyri-common pyri-webui-browser pyri-robotics-browser pyri-vision-browser"
 
-if [ "${REBUILD_IMAGE:-0}" = 1 ] || ! podman image exists "$image"; then
-    podman build --build-arg "PYTHON_VERSION=$py" -t "$image" -f "$here/Containerfile" "$here"
+if [ $browser = 1 ]; then
+    image="localhost/pyri-integration-tests:py$py-browser"
+    target=browser
+    PACKAGES="$PACKAGES pyri-webui-resources pyri-webui-server"
+else
+    image="localhost/pyri-integration-tests:py$py"
+    target=base
 fi
 
-mounts=""
-for p in $PACKAGES; do
-    [ -d "$src/$p" ] || { echo "Missing repository: $src/$p" >&2; exit 1; }
-    mounts="$mounts -v $src/$p:/src/$p:ro,Z"
-done
+out="${PYRI_TEST_OUT:-$(mktemp -d /tmp/pyri-integration-tests.XXXXXX)}"
+mkdir -p "$out"
 
-# shellcheck disable=SC2086
-podman run --rm --network none --shm-size=1g $mounts -v "$out:/out:Z" \
-    -e PACKAGES="$PACKAGES" -e PYRI_TEST_LOG_DIR=/out/logs "$image" sh -euc '
-        mkdir /work
-        for p in $PACKAGES; do
-            cp -r "/src/$p" "/work/$p"
-            rm -rf "/work/$p/build" "/work/$p/.git"
-        done
-        cd /work
+if [ "${REBUILD_IMAGE:-0}" = 1 ] || ! podman image exists "$image"; then
+    podman build --build-arg "PYTHON_VERSION=$py" --target "$target" -t "$image" -f "$here/Containerfile" "$here"
+fi
+
+mounts() {
+    for p in "$@"; do
+        [ -d "$src/$p" ] || { echo "Missing repository: $src/$p" >&2; exit 1; }
+        printf ' -v %s:/src/%s:ro,Z' "$src/$p" "$p"
+    done
+}
+
+# Copy the mounted repositories to /work, without build outputs and git data
+COPY_SOURCES='mkdir -p /work
+for p in $PACKAGES; do
+    cp -r "/src/$p" "/work/$p"
+    rm -rf "/work/$p/build" "/work/$p/.git"
+done
+cd /work'
+
+extra_run_args=""
+if [ $browser = 1 ]; then
+    static="${PYRI_WEBUI_STATIC:-/tmp/pyri-integration-tests-webui-static}"
+    mkdir -p "$static"
+    echo "Setting up the WebUI static data directory $static"
+    # shellcheck disable=SC2046
+    podman run --rm $(mounts $BROWSER_PACKAGES pyri-webui-resources) -v "$static:/static:Z" \
+        -e PACKAGES="$BROWSER_PACKAGES pyri-webui-resources" "$image" sh -euc "$COPY_SOURCES"'
+        pip install --quiet --root-user-action=ignore --disable-pip-version-check --no-deps --no-build-isolation \
+            ./pyri-webui-resources
+        pyri-webui-install --static-data-dir /static ./pyri-common ./pyri-webui-browser ./pyri-robotics-browser \
+            ./pyri-vision-browser -- --no-build-isolation --disable-pip-version-check --quiet
+    '
+    extra_run_args="-v $static:/static:ro,Z -e PYRI_WEBUI_STATIC_DATA_DIR=/static"
+fi
+
+# shellcheck disable=SC2046,SC2086
+podman run --rm --network none --shm-size=1g $(mounts $PACKAGES) -v "$out:/out:Z" $extra_run_args \
+    -e PACKAGES="$PACKAGES" -e PYRI_TEST_LOG_DIR=/out/logs "$image" sh -euc "$COPY_SOURCES"'
         pip install --quiet --root-user-action=ignore --disable-pip-version-check --no-index --no-deps \
             --no-build-isolation $(for p in $PACKAGES; do echo "./$p"; done)
         cd /work/pyri-integration-tests
