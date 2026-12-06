@@ -1,0 +1,175 @@
+"""Integration tests of the PyRI services, run by pyri-core, with the mini training simulator as the robot cell"""
+
+import time
+
+import numpy as np
+import pytest
+import RobotRaconteur as RR
+
+import pyri_test_util as util
+
+
+def test_default_devices_active(pyri_core):
+    active = {d.local_device_name for d in pyri_core.getf_active_devices()}
+    assert util.DEFAULT_DEVICES <= active
+
+
+def test_sim_devices_detected(pyri_core):
+    def detected():
+        names = {str(d.device.name) for d in pyri_core.getf_detected_devices()}
+        return set(util.SIM_DEVICES.values()) <= names
+    util.wait_for(detected, timeout=60, message="the simulator devices were not detected")
+
+
+def test_sim_devices_added(sim_devices):
+    active = {d.local_device_name: d for d in sim_devices.getf_active_devices()}
+    for local_name, device_name in util.SIM_DEVICES.items():
+        assert local_name in active
+        assert str(active[local_name].device.name) == device_name
+
+
+def test_variable_storage(variable_storage):
+    util.add_global(variable_storage, "test_number", "double", np.array([1.5]))
+    util.add_global(variable_storage, "test_string", "string", "hello")
+    assert variable_storage.getf_variable_value("globals", "test_number").data[0] == 1.5
+    assert variable_storage.getf_variable_value("globals", "test_string").data == "hello"
+    variable_storage.setf_variable_value("globals", "test_string", RR.VarValue("world", "string"))
+    assert variable_storage.getf_variable_value("globals", "test_string").data == "world"
+    assert "test_string" in variable_storage.getf_variable_names("globals")
+    assert "test_number" in variable_storage.filter_variables("globals", "^test_n", [])
+    variable_storage.delete_variable("globals", "test_number")
+    assert "test_number" not in variable_storage.getf_variable_names("globals")
+
+
+def test_sandbox_pyri_procedure(variable_storage, sandbox):
+    util.add_procedure(variable_storage, "test_pyri_procedure", "\n".join([
+        "def test_pyri_procedure(a, b):",
+        "    print(\"sum: \" + str(int(a) + int(b)))",
+        "    print(sorted([3, 1, 2]))",
+        "    proc_result_set(\"MY_RESULT\")",
+    ]), "pyri")
+    res = util.run_procedure(sandbox, "test_pyri_procedure", ["2", "3"])
+    assert list(res.printed) == ["sum: 5", "[1, 2, 3]"]
+    assert res.result_code == "MY_RESULT"
+
+
+def test_sandbox_restricted(variable_storage, sandbox):
+    """The sandbox does not let procedures import modules"""
+    util.add_procedure(variable_storage, "test_restricted", "def test_restricted():\n    import os\n", "pyri")
+    with pytest.raises(Exception, match="import"):
+        util.run_procedure(sandbox, "test_restricted")
+
+
+def test_sandbox_blockly_procedure(variable_storage, sandbox):
+    util.add_procedure(variable_storage, "test_blockly_procedure", {
+        "blocks": {
+            "languageVersion": 0,
+            "blocks": [{
+                "type": "procedures_defnoreturn",
+                "id": "proc",
+                "fields": {"NAME": "test_blockly_procedure"},
+                "inputs": {"STACK": {"block": {
+                    "type": "text_print", "id": "print",
+                    "inputs": {"TEXT": {"block": {
+                        "type": "math_arithmetic", "id": "add",
+                        "fields": {"OP": "MULTIPLY"},
+                        "inputs": {
+                            "A": {"block": {"type": "math_number", "id": "a", "fields": {"NUM": 6}}},
+                            "B": {"block": {"type": "math_number", "id": "b", "fields": {"NUM": 7}}},
+                        },
+                    }}},
+                }}},
+            }],
+        }
+    }, "blockly")
+    res = util.run_procedure(sandbox, "test_blockly_procedure")
+    assert list(res.printed) == ["42"]
+    assert res.result_code == "SUCCESS"
+
+
+def _sim_joint_position(mini_sim):
+    return np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position)
+
+
+def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
+    """robot_movej in a procedure moves the simulator robot through the robotics motion service"""
+    target = [10.0, -80.0, 80.0, -90.0, -80.0, 15.0]
+    util.add_procedure(variable_storage, "test_movej", "\n".join([
+        "def test_movej():",
+        f"    robot_movej({target!r}, 100, True)",
+        "    print(robot_get_joint_position())",
+    ]), "pyri")
+    util.run_procedure(sandbox, "test_movej", timeout=120)
+    np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+
+
+def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
+    """The same through a Blockly procedure, using the PyRI robotics blocks"""
+    target = [0.0, -90.0, 90.0, -90.0, -90.0, 0.0]
+    util.add_procedure(variable_storage, "test_movej_blockly", {
+        "blocks": {
+            "languageVersion": 0,
+            "blocks": [{
+                "type": "procedures_defnoreturn",
+                "id": "proc",
+                "fields": {"NAME": "test_movej_blockly"},
+                "inputs": {"STACK": {"block": {
+                    "type": "robot_movej", "id": "movej",
+                    "fields": {"SPEED": 100, "WAIT": True},
+                    "inputs": {
+                        "JOINT_VECTOR": {"block": {"type": "lists_create_with", "id": "list",
+                                                    "extraState": {"itemCount": 6},
+                                                    "inputs": {f"ADD{i}": {"block": {
+                                                        "type": "math_number", "id": f"j{i}",
+                                                        "fields": {"NUM": v}}}
+                                                        for i, v in enumerate(target)}}},
+                    },
+                }}},
+            }],
+        }
+    }, "blockly")
+    util.run_procedure(sandbox, "test_movej_blockly", timeout=120)
+    np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+
+
+def test_program_master(variable_storage, sandbox, program_master):
+    """A two step program: each step runs a procedure that appends to a global variable"""
+    util.add_global(variable_storage, "program_trace", "string", "")
+    for name, letter in (("program_step_a", "a"), ("program_step_b", "b")):
+        util.add_procedure(variable_storage, name, "\n".join([
+            f"def {name}():",
+            f"    global_variable_set(\"program_trace\", global_variable_get(\"program_trace\") + \"{letter}\")",
+        ]), "pyri")
+
+    program = util.make_program(program_master, [("step_a", "program_step_a"), ("step_b", "program_step_b")])
+    persistence, protection = util._var_consts(variable_storage)
+    variable_storage.add_variable2("program", "main", "tech.pyri.program_master.PyriProgram",
+                                   RR.VarValue(program, "tech.pyri.program_master.PyriProgram"), ["program"], {},
+                                   persistence["const"], None, protection["read_write"], [], "integration test", True)
+    program_master.load_program("main")
+    program_master.clear_step_pointer()
+    program_master.run()
+
+    util.wait_for(
+        lambda: variable_storage.getf_variable_value("globals", "program_trace").data == "ab",
+        timeout=60, message="the program did not run both steps")
+
+    flags = RR.RobotRaconteurNode.s.GetConstants("tech.pyri.program_master", program_master)["PyriProgramStateFlags"]
+    util.wait_for(
+        lambda: program_master.program_state.PeekInValue()[0].program_state_flags & flags["stopped"],
+        timeout=30, message="the program did not stop")
+    time.sleep(1)
+    assert variable_storage.getf_variable_value("globals", "program_trace").data == "ab"
+
+
+def test_camera_capture(sim_devices, camera_viewer_service):
+    """The camera viewer service captures a rendered image from the simulator camera"""
+    import cv2
+    viewer = camera_viewer_service.get_camera_viewer("camera")
+    # The viewer starts the camera's preview stream when it is created, so the first frame takes a moment
+    img = util.wait_for(viewer.capture_frame_preview, timeout=30, message="no frame from the camera viewer")
+    decoded = cv2.imdecode(np.asarray(img.data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None and decoded.ndim == 3
+    assert decoded.shape[0] > 100 and decoded.shape[1] > 100
+    # A blank or black frame means the simulator did not render the scene
+    assert decoded.std() > 5
