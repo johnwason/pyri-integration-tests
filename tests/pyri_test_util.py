@@ -19,8 +19,16 @@ CAMERA_VIEWER_URL = "rr+tcp://localhost:55916?service=camera_viewer"
 
 # The devices pyri-core adds by default: the PyRI services
 DEFAULT_DEVICES = {
-    "variable_storage", "devices_states", "sandbox", "program_master", "robotics_jog", "robotics_motion",
-    "vision_camera_viewer", "vision_camera_calibration", "vision_robot_calibration", "vision_template_matching",
+    "variable_storage",
+    "devices_states",
+    "sandbox",
+    "program_master",
+    "robotics_jog",
+    "robotics_motion",
+    "vision_camera_viewer",
+    "vision_camera_calibration",
+    "vision_robot_calibration",
+    "vision_template_matching",
     "vision_aruco_detection",
 }
 
@@ -53,11 +61,13 @@ def connect(url):
 
 def wait_connect(url, timeout, process=None, log_path=None):
     """Connect to a service, retrying until it is up. Fails early if process exits."""
+
     def try_connect():
         if process is not None and process.poll() is not None:
             log = log_path.read_text(errors="replace")[-4000:] if log_path is not None else ""
             raise AssertionError(f"Process exited with code {process.returncode} before {url} was up:\n{log}")
         return connect(url)
+
     return wait_for(try_connect, timeout, f"could not connect to {url}", interval=1)
 
 
@@ -71,14 +81,38 @@ def add_procedure(var_storage, name, src, kind):
     persistence, protection = _var_consts(var_storage)
     if not isinstance(src, str):
         src = json.dumps(src)
-    var_storage.add_variable2("procedure", name, "string", RR.VarValue(src, "string"), [kind], {},
-                              persistence["const"], None, protection["read_write"], [], "integration test", True)
+    var_storage.add_variable2(
+        "procedure",
+        name,
+        "string",
+        RR.VarValue(src, "string"),
+        [kind],
+        {},
+        persistence["const"],
+        None,
+        protection["read_write"],
+        [],
+        "integration test",
+        True,
+    )
 
 
 def add_global(var_storage, name, datatype, value):
     persistence, protection = _var_consts(var_storage)
-    var_storage.add_variable2("globals", name, datatype, RR.VarValue(value, datatype), [], {},
-                              persistence["normal"], None, protection["read_write"], [], "integration test", True)
+    var_storage.add_variable2(
+        "globals",
+        name,
+        datatype,
+        RR.VarValue(value, datatype),
+        [],
+        {},
+        persistence["normal"],
+        None,
+        protection["read_write"],
+        [],
+        "integration test",
+        True,
+    )
 
 
 def run_procedure(sandbox, name, params=None, timeout=120):
@@ -128,4 +162,5 @@ def make_program(program_master, steps):
 
 def _rr_uuid(client, u):
     from RobotRaconteurCompanion.Util.UuidUtil import UuidUtil
+
     return UuidUtil(client_obj=client).UuidFromPyUuid(u)

@@ -33,9 +33,11 @@ def answer_prompt(page, answer, delay_ms=0):
 
 def editor_frame(page, html_name):
     """The newest editor iframe (pyri_editor.html or pyri_blockly_workspace.html)"""
+
     def find():
         frames = [f for f in page.frames if f.url.endswith(html_name)]
         return frames[-1] if frames else None
+
     frame = None
     for _ in range(100):
         frame = find()
@@ -85,8 +87,11 @@ def test_add_device(webui, pyri_core):
     expect(row).to_be_visible(timeout=60000)
     row.locator(".device_panel_add_device").click()
     answer_prompt(webui, "tool")
-    util.wait_for(lambda: "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}, timeout=30,
-                  message="the device was not added")
+    util.wait_for(
+        lambda: "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()},
+        timeout=30,
+        message="the device was not added",
+    )
     expect(webui.get_by_text("ur5e_gripper", exact=True).first).to_be_visible(timeout=30000)
 
 
@@ -99,8 +104,7 @@ def test_pyri_procedure(webui):
     answer_prompt(webui, "webui_pyri_test", delay_ms=5000)
     frame = editor_frame(webui, "/pyri_editor.html")
     frame.wait_for_function("editorReady()", timeout=60000)
-    frame.evaluate("src => setValue(src)",
-                   "def webui_pyri_test():\n    print(\"hello from \" + \"the PyRI editor\")\n")
+    frame.evaluate("src => setValue(src)", 'def webui_pyri_test():\n    print("hello from " + "the PyRI editor")\n')
     visible_button(webui, "Save").click()
     webui.wait_for_timeout(1000)
     visible_button(webui, "Run").click()
@@ -116,14 +120,37 @@ def test_blockly_procedure(webui):
     answer_prompt(webui, "webui_blockly_test")
     frame = editor_frame(webui, "/pyri_blockly_workspace.html")
     frame.wait_for_function("blocklyReady()", timeout=60000)
-    procedure = {"blocks": {"languageVersion": 0, "blocks": [{
-        "type": "procedures_defnoreturn", "id": "proc", "x": 20, "y": 20,
-        "fields": {"NAME": "webui_blockly_test"},
-        "inputs": {"STACK": {"block": {
-            "type": "text_print", "id": "print",
-            "inputs": {"TEXT": {"shadow": {"type": "text", "id": "text",
-                                           "fields": {"TEXT": "hello from the Blockly editor"}}}}}}},
-    }]}}
+    procedure = {
+        "blocks": {
+            "languageVersion": 0,
+            "blocks": [
+                {
+                    "type": "procedures_defnoreturn",
+                    "id": "proc",
+                    "x": 20,
+                    "y": 20,
+                    "fields": {"NAME": "webui_blockly_test"},
+                    "inputs": {
+                        "STACK": {
+                            "block": {
+                                "type": "text_print",
+                                "id": "print",
+                                "inputs": {
+                                    "TEXT": {
+                                        "shadow": {
+                                            "type": "text",
+                                            "id": "text",
+                                            "fields": {"TEXT": "hello from the Blockly editor"},
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+    }
     frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
     # The block is in the workspace, rendered by Blockly
     expect(frame.locator(".blocklyText", has_text="hello from the Blockly editor").first).to_be_visible()
@@ -151,9 +178,11 @@ def test_jog_robot(webui, sim_devices, mini_sim):
     webui.mouse.down()
     webui.wait_for_timeout(2000)
     webui.mouse.up()
-    util.wait_for(lambda: joint_1() > before + 1.0, timeout=15,
-                  message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})")
-
+    util.wait_for(
+        lambda: joint_1() > before + 1.0,
+        timeout=15,
+        message=f"joint 1 did not move (was {before:.2f} degrees, now {joint_1():.2f})",
+    )
 
 
 def test_jog_panel_position(webui, sim_devices, mini_sim):
@@ -176,16 +205,22 @@ def test_jog_panel_position(webui, sim_devices, mini_sim):
     def shown_tcp():
         return webui.locator("td", has_text=re.compile(r"^\s*\[")).nth(1).text_content().strip()
 
-    util.wait_for(lambda: shown_joint_1() is not None and abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=30,
-                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    util.wait_for(
+        lambda: shown_joint_1() is not None and abs(shown_joint_1() - sim_joint_1()) < 0.5,
+        timeout=30,
+        message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}",
+    )
     tcp_before = shown_tcp()
     visible_button(webui, "J1+").hover()
     webui.mouse.down()
     webui.wait_for_timeout(2000)
     webui.mouse.up()
     webui.wait_for_timeout(1000)
-    util.wait_for(lambda: abs(shown_joint_1() - sim_joint_1()) < 0.5, timeout=15,
-                  message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}")
+    util.wait_for(
+        lambda: abs(shown_joint_1() - sim_joint_1()) < 0.5,
+        timeout=15,
+        message=f"The panel shows joint 1 at {shown_joint_1()}, the robot is at {sim_joint_1():.2f}",
+    )
     assert shown_tcp() != tcp_before, f"The tool position shown did not change: {tcp_before}"
 
 
@@ -215,9 +250,11 @@ def test_jog_robot_touch(webui, sim_devices, mini_sim):
         before = joint_1()
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
         # The robot moves while the button is held, before it is released
-        util.wait_for(lambda: joint_1() < before - 1.0, timeout=15,
-                      message=f"joint 1 did not move while the button was held (was {before:.2f} degrees, "
-                              f"now {joint_1():.2f})")
+        util.wait_for(
+            lambda: joint_1() < before - 1.0,
+            timeout=15,
+            message=f"joint 1 did not move while the button was held (was {before:.2f} degrees, now {joint_1():.2f})",
+        )
         webui.wait_for_timeout(1500)
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     finally:
@@ -244,8 +281,11 @@ def test_camera_view(webui, sim_devices, pyri_logs):
     view = webui.locator(".pyri-image-view:visible").first
     expect(view.locator("canvas")).to_be_visible(timeout=60000)
     # Several new frames, at the camera's resolution
-    webui.wait_for_function("el => el.pyriImageView && el.pyriImageView.frames >= 5 && el.pyriImageView.imageWidth > 100",
-                            arg=view.element_handle(), timeout=60000)
+    webui.wait_for_function(
+        "el => el.pyriImageView && el.pyriImageView.frames >= 5 && el.pyriImageView.imageWidth > 100",
+        arg=view.element_handle(),
+        timeout=60000,
+    )
     # The frame rate the viewer shows, for the logs
     frames_before = view.evaluate("el => el.pyriImageView.frames")
     webui.wait_for_timeout(5000)

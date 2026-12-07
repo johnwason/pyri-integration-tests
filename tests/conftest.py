@@ -81,8 +81,9 @@ def pyri_env(tmp_path_factory, pyri_logs):
 @pytest.fixture(scope="session")
 def mini_sim(pyri_env, pyri_logs):
     """The mini training simulator, headless. Yields a client connection to the sim robot."""
-    p = _start([_console_script("robotraconteur-mini-training-sim"), "--headless"], pyri_logs / "mini_sim.txt",
-               pyri_env)
+    p = _start(
+        [_console_script("robotraconteur-mini-training-sim"), "--headless"], pyri_logs / "mini_sim.txt", pyri_env
+    )
     try:
         robot = util.wait_connect(util.SIM_ROBOT_URL, timeout=60, process=p, log_path=pyri_logs / "mini_sim.txt")
         yield robot
@@ -97,8 +98,9 @@ def pyri_core(mini_sim, pyri_env, pyri_logs, tmp_path_factory):
     db_file = tmp_path_factory.mktemp("db") / "pyri.db"
     p = _start([_console_script("pyri-core"), f"--db-file={db_file}"], pyri_logs / "pyri_core.txt", pyri_env)
     try:
-        device_manager = util.wait_connect(util.DEVICE_MANAGER_URL, timeout=60, process=p,
-                                           log_path=pyri_logs / "pyri_core.txt")
+        device_manager = util.wait_connect(
+            util.DEVICE_MANAGER_URL, timeout=60, process=p, log_path=pyri_logs / "pyri_core.txt"
+        )
 
         def default_devices_active():
             assert p.poll() is None, "pyri-core exited"
