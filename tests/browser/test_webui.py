@@ -104,6 +104,8 @@ def test_pyri_procedure(webui):
     answer_prompt(webui, "webui_pyri_test", delay_ms=5000)
     frame = editor_frame(webui, "/pyri_editor.html")
     frame.wait_for_function("editorReady()", timeout=60000)
+    # The editor loads the stored procedure once it is ready; wait for it, or it replaces the source set here
+    frame.wait_for_function("getValue().includes('def webui_pyri_test')", timeout=60000)
     frame.evaluate("src => setValue(src)", 'def webui_pyri_test():\n    print("hello from " + "the PyRI editor")\n')
     visible_button(webui, "Save").click()
     webui.wait_for_timeout(1000)
@@ -120,6 +122,8 @@ def test_blockly_procedure(webui):
     answer_prompt(webui, "webui_blockly_test")
     frame = editor_frame(webui, "/pyri_blockly_workspace.html")
     frame.wait_for_function("blocklyReady()", timeout=60000)
+    # The editor loads the stored procedure once Blockly is ready; wait for it, or it replaces the blocks set here
+    frame.wait_for_function("getBlocklyJsonText().includes('procedures_defnoreturn')", timeout=60000)
     procedure = {
         "blocks": {
             "languageVersion": 0,
