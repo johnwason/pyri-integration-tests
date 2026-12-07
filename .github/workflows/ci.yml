@@ -39,7 +39,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         path: ${{ github.event.repository.name }}
-    - name: Check out the PyRI repositories and the simulator
+    - name: Check out the PyRI repositories
       run: |
         # The workspace layout of pyri.repos in pyri-core: the repositories side by side
         for r in pyri-core pyri-robotics pyri-vision; do
@@ -51,10 +51,6 @@ jobs:
             || git clone -q --depth 1 "https://github.com/pyri-project/$r" "$r"
           echo "$r: $(git -C "$r" rev-parse --abbrev-ref HEAD) $(git -C "$r" log -1 --format='%h %s')"
         done
-        # The headless mode of the simulator is not released yet
-        git clone -q --depth 1 --branch headless-mode \
-          https://github.com/johnwason/robotraconteur-mini-training-sim robotraconteur-mini-training-sim
-        echo "robotraconteur-mini-training-sim: $(git -C robotraconteur-mini-training-sim log -1 --format='%h %s')"
     - name: Podman
       run: podman version
     - name: Run the ${{ matrix.suite }} tests

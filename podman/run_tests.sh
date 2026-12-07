@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run the integration tests in a podman container with no network access.
 #
-# The PyRI repositories (pyri.repos in pyri-core) and robotraconteur-mini-training-sim are expected next to this
-# repository, as in a development workspace. Each package is mounted read-only and installed in the container from a
+# The PyRI repositories (pyri.repos in pyri-core) are expected next to this repository, as in a development
+# workspace. The mini training simulator is installed in the image from PyPI. Each package is mounted read-only and installed in the container from a
 # copy, with no network: the image (podman/Containerfile) has all the third-party dependencies.
 #
 # Usage: podman/run_tests.sh [--browser] [pytest arguments]
@@ -15,7 +15,7 @@
 #   PYRI_TEST_OUT   Directory for the logs (default: a new directory under /tmp)
 #   PYRI_WEBUI_STATIC  WebUI static data directory for --browser (default /tmp/pyri-integration-tests-webui-static;
 #                   kept between runs, so the downloads are reused)
-#   REBUILD_IMAGE   Set to 1 to rebuild the image
+#   REBUILD_IMAGE   Set to 1 to rebuild the image (it is also rebuilt when the Containerfile changes)
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,7 +30,7 @@ if [ "${1:-}" = "--browser" ]; then
 fi
 
 PACKAGES="pyri-common pyri-variable-storage pyri-device-manager pyri-devices-states pyri-sandbox pyri-program-master
-pyri-robotics pyri-vision pyri-core robotraconteur-mini-training-sim pyri-integration-tests"
+pyri-robotics pyri-vision pyri-core pyri-integration-tests"
 BROWSER_PACKAGES="pyri-common pyri-webui-browser pyri-robotics-browser pyri-vision-browser"
 # The packages whose webui_resources.json declare the browser packages and the JavaScript packages
 DECLARING_PACKAGES="pyri-webui-resources pyri-webui-server pyri-robotics pyri-vision"
@@ -47,12 +47,16 @@ fi
 out="${PYRI_TEST_OUT:-$(mktemp -d /tmp/pyri-integration-tests.XXXXXX)}"
 mkdir -p "$out"
 
-if [ "${REBUILD_IMAGE:-0}" = 1 ] || ! podman image exists "$image"; then
-    podman build --build-arg "PYTHON_VERSION=$py" --target "$target" -t "$image" -f "$here/Containerfile" "$here"
+# The image is labeled with the hash of the Containerfile it was built from, so a changed Containerfile rebuilds it
+containerfile_hash="$(sha256sum "$here/Containerfile" | cut -d' ' -f1)"
+if [ "${REBUILD_IMAGE:-0}" = 1 ] || ! podman image exists "$image" \
+    || [ "$(podman image inspect --format '{{index .Labels "containerfile-hash"}}' "$image")" != "$containerfile_hash" ]; then
+    podman build --build-arg "PYTHON_VERSION=$py" --target "$target" --label "containerfile-hash=$containerfile_hash" \
+        -t "$image" -f "$here/Containerfile" "$here"
 fi
 
 # The folder of a package: in one of the multi-package repositories (pyri-core, pyri-robotics, pyri-vision), or a
-# repository of its own (robotraconteur-mini-training-sim, pyri-integration-tests)
+# repository of its own (pyri-integration-tests)
 package_dir() {
     for d in "$src/pyri-core/$1" "$src/pyri-robotics/$1" "$src/pyri-vision/$1" "$src/$1"; do
         if [ -f "$d/pyproject.toml" ]; then
