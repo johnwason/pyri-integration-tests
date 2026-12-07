@@ -1,0 +1,59 @@
+name: Integration tests
+
+# Pushes to main, pull requests, and every night: the tests use master of the PyRI repositories, so the nightly run
+# catches changes there
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+env:
+  # The branch of the PyRI repositories to test: the branch of the same name if a repository has one (so changes that
+  # span repositories are tested together), otherwise master
+  BRANCH: ${{ github.head_ref || github.ref_name }}
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [services, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: pyri-integration-tests
+    - name: Check out the PyRI repositories and the simulator
+      run: |
+        # The workspace layout of pyri.repos in pyri-core: the repositories side by side
+        for r in pyri-core pyri-robotics pyri-vision; do
+          git clone -q --depth 1 --branch "$BRANCH" "https://github.com/pyri-project/$r" "$r" 2>/dev/null \
+            || git clone -q --depth 1 "https://github.com/pyri-project/$r" "$r"
+          echo "$r: $(git -C "$r" rev-parse --abbrev-ref HEAD) $(git -C "$r" log -1 --format='%h %s')"
+        done
+        # The headless mode of the simulator is not released yet
+        git clone -q --depth 1 --branch headless-mode \
+          https://github.com/johnwason/robotraconteur-mini-training-sim robotraconteur-mini-training-sim
+        echo "robotraconteur-mini-training-sim: $(git -C robotraconteur-mini-training-sim log -1 --format='%h %s')"
+    - name: Podman
+      run: podman version
+    - name: Run the ${{ matrix.suite }} tests
+      env:
+        PYRI_TEST_OUT: ${{ runner.temp }}/results
+      run: |
+        if [ "${{ matrix.suite }}" = browser ]; then
+          pyri-integration-tests/podman/run_tests.sh --browser tests/browser
+        else
+          pyri-integration-tests/podman/run_tests.sh
+        fi
+    - name: Upload the logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.suite }}-logs
+        path: ${{ runner.temp }}/results
+        if-no-files-found: ignore
