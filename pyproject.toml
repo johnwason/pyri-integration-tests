@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "pyri-core",
-    "robotraconteur-mini-training-sim",
+    "robotraconteur-mini-training-sim>=0.3.0",
     "pytest",
 ]
 

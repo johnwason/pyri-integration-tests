@@ -14,17 +14,17 @@ The tests run in podman, so the services and Robot Raconteur discovery stay off 
 ## Running the tests
 
 The tests need the PyRI repositories (`pyri-core`, `pyri-robotics` and `pyri-vision`, from `pyri.repos` in
-pyri-core) and `robotraconteur-mini-training-sim` next to this repository, as in a development workspace. To run them
-in podman:
+pyri-core) next to this repository, as in a development workspace. To run them in podman:
 
 ```sh
 podman/run_tests.sh            # pytest arguments may follow, for example -k sandbox
 ```
 
-The script builds the test image (`podman/Containerfile`: Python, Xvfb, Qt's system libraries and the third-party
-dependencies) if it does not exist, installs the repositories from read-only copies, and runs pytest with no network.
-`PYTHON_VERSION` selects the Python version (default 3.14). The logs of the simulator, `pyri-core` and each service,
-and `junit.xml`, are written to a new directory under `/tmp` (or `PYRI_TEST_OUT`); the script prints its location.
+The script builds the test image (`podman/Containerfile`: Python, Xvfb, Qt's system libraries, the simulator from
+PyPI and the third-party dependencies) if it does not exist or the Containerfile has changed, installs the
+repositories from read-only copies, and runs pytest with no network. `PYTHON_VERSION` selects the Python version
+(default 3.14). The logs of the simulator, `pyri-core` and each service, and `junit.xml`, are written to a new
+directory under `/tmp` (or `PYRI_TEST_OUT`); the script prints its location.
 
 The tests can also run without podman in an environment with the packages installed (`pip install -e` of each
 package, then `pytest`). They use the services' fixed ports (59901-59906, 55906-55921) and the simulator's
