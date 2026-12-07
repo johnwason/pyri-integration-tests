@@ -1,7 +1,7 @@
 name: Integration tests
 
-# Pushes to main, pull requests, and every night: the tests use master of the PyRI repositories, so the nightly run
-# catches changes there
+# Pushes to main, pull requests, every night (the tests use master of the PyRI repositories, so the nightly run
+# catches changes there), and from the CI of the PyRI repositories
 on:
   push:
     branches: [main]
@@ -9,6 +9,8 @@ on:
   schedule:
     - cron: '0 6 * * *'
   workflow_dispatch:
+  # Called by the CI of pyri-core, pyri-robotics and pyri-vision, to test their changes with the others
+  workflow_call:
 
 env:
   # The branch of the PyRI repositories to test: the branch of the same name if a repository has one (so changes that
@@ -24,13 +26,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v4
+    # When another repository calls this workflow, the github context is the caller's: check out the tests at main,
+    # and the calling repository at the commit being tested
+    - name: Check out the tests
+      uses: actions/checkout@v4
       with:
+        repository: pyri-project/pyri-integration-tests
+        ref: ${{ github.repository == 'pyri-project/pyri-integration-tests' && github.sha || 'main' }}
         path: pyri-integration-tests
+    - name: Check out ${{ github.repository }}
+      if: github.repository != 'pyri-project/pyri-integration-tests'
+      uses: actions/checkout@v4
+      with:
+        path: ${{ github.event.repository.name }}
     - name: Check out the PyRI repositories and the simulator
       run: |
         # The workspace layout of pyri.repos in pyri-core: the repositories side by side
         for r in pyri-core pyri-robotics pyri-vision; do
+          if [ -d "$r" ]; then
+            echo "$r: the calling repository, at $(git -C "$r" log -1 --format='%h %s')"
+            continue
+          fi
           git clone -q --depth 1 --branch "$BRANCH" "https://github.com/pyri-project/$r" "$r" 2>/dev/null \
             || git clone -q --depth 1 "https://github.com/pyri-project/$r" "$r"
           echo "$r: $(git -C "$r" rev-parse --abbrev-ref HEAD) $(git -C "$r" log -1 --format='%h %s')"
