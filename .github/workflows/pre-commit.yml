@@ -1,0 +1,25 @@
+name: pre-commit
+
+# A separate workflow, because ci.yml is also called by the PyRI repositories (workflow_call)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # The pre-commit checks (formatting, lint and file hygiene); run them locally with `pre-commit run --all-files`
+  pre-commit:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.14'
+    - name: pre-commit
+      env:
+        SKIP: no-commit-to-branch
+      run: |
+        python -m pip install pre-commit
+        pre-commit run --all-files --show-diff-on-failure
+
