@@ -11,10 +11,14 @@ import urllib.request
 
 import pytest
 
-if importlib.util.find_spec("playwright") is None or importlib.util.find_spec("pyri.webui_server") is None \
-        or not os.environ.get("PYRI_WEBUI_STATIC_DATA_DIR"):
-    pytest.skip("The WebUI tests need Playwright, pyri-webui-server and PYRI_WEBUI_STATIC_DATA_DIR",
-                allow_module_level=True)
+if (
+    importlib.util.find_spec("playwright") is None
+    or importlib.util.find_spec("pyri.webui_server") is None
+    or not os.environ.get("PYRI_WEBUI_STATIC_DATA_DIR")
+):
+    pytest.skip(
+        "The WebUI tests need Playwright, pyri-webui-server and PYRI_WEBUI_STATIC_DATA_DIR", allow_module_level=True
+    )
 
 WEBUI_URL = "http://localhost:8000/"
 

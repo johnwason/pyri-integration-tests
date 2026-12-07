@@ -52,6 +52,7 @@ def _change_config(page, change):
         config = response.json()
         change(config)
         route.fulfill(response=response, body=json.dumps(config))
+
     page.route("**/config", handle)
 
 
@@ -65,11 +66,13 @@ def test_python_startup_error(page, webui_url):
 
 def test_no_device_manager(page, webui_url):
     """pyri-core not running: the device manager cannot be reached"""
-    _change_config(page, lambda config: config.update(
-        device_manager_url="rr+tcp://localhost:59999?service=device_manager"))
+    _change_config(
+        page, lambda config: config.update(device_manager_url="rr+tcp://localhost:59999?service=device_manager")
+    )
     page.goto(webui_url)
-    expect_load_error(page, "Starting the WebUI failed", "Could not connect to the devices states service",
-                      timeout=120000)
+    expect_load_error(
+        page, "Starting the WebUI failed", "Could not connect to the devices states service", timeout=120000
+    )
 
 
 def test_copy_details(page, webui_url):
