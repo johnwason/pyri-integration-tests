@@ -79,7 +79,7 @@ def test_program_main_highlight(webui):
 
 def test_add_device(webui, pyri_core):
     """Add the simulator's gripper with the Add Device dialog"""
-    if "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()}:
+    if "tool" in {d.nickname for d in pyri_core.getf_active_devices()}:
         pyri_core.remove_device("tool")
     open_panel(webui, "Devices")
     visible_button(webui, "Add Device").click()
@@ -88,7 +88,7 @@ def test_add_device(webui, pyri_core):
     row.locator(".device_panel_add_device").click()
     answer_prompt(webui, "tool")
     util.wait_for(
-        lambda: "tool" in {d.local_device_name for d in pyri_core.getf_active_devices()},
+        lambda: "tool" in {d.nickname for d in pyri_core.getf_active_devices()},
         timeout=30,
         message="the device was not added",
     )

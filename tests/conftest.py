@@ -104,7 +104,7 @@ def pyri_core(mini_sim, pyri_env, pyri_logs, tmp_path_factory):
 
         def default_devices_active():
             assert p.poll() is None, "pyri-core exited"
-            active = {d.local_device_name for d in device_manager.getf_active_devices()}
+            active = {d.nickname for d in device_manager.getf_active_devices()}
             return util.DEFAULT_DEVICES <= active
 
         util.wait_for(default_devices_active, timeout=90, message="the default devices were not added")
@@ -124,10 +124,10 @@ def sim_devices(pyri_core):
         return names if set(util.SIM_DEVICES.values()) <= set(names) else None
 
     detected_devices = util.wait_for(detected, timeout=60, message="the simulator devices were not detected")
-    active = {d.local_device_name for d in device_manager.getf_active_devices()}
-    for local_name, device_name in util.SIM_DEVICES.items():
-        if local_name not in active:
-            device_manager.add_device(detected_devices[device_name], local_name, [])
+    active = {d.nickname for d in device_manager.getf_active_devices()}
+    for nickname, device_name in util.SIM_DEVICES.items():
+        if nickname not in active:
+            device_manager.add_device(detected_devices[device_name], nickname, [])
 
     devices_states = util.connect(util.DEVICES_STATES_URL)
 

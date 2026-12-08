@@ -11,7 +11,7 @@ import pyri_test_util as util
 
 
 def test_default_devices_active(pyri_core):
-    active = {d.local_device_name for d in pyri_core.getf_active_devices()}
+    active = {d.nickname for d in pyri_core.getf_active_devices()}
     assert util.DEFAULT_DEVICES <= active
 
 
@@ -24,10 +24,10 @@ def test_sim_devices_detected(pyri_core):
 
 
 def test_sim_devices_added(sim_devices):
-    active = {d.local_device_name: d for d in sim_devices.getf_active_devices()}
-    for local_name, device_name in util.SIM_DEVICES.items():
-        assert local_name in active
-        assert str(active[local_name].device.name) == device_name
+    active = {d.nickname: d for d in sim_devices.getf_active_devices()}
+    for nickname, device_name in util.SIM_DEVICES.items():
+        assert nickname in active
+        assert str(active[nickname].device.name) == device_name
 
 
 def test_devices_states_wire(sim_devices):

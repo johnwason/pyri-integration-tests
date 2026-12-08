@@ -32,7 +32,7 @@ DEFAULT_DEVICES = {
     "vision_aruco_detection",
 }
 
-# Local device name -> simulator device name. robot and tool are the names the robotics sandbox functions use by
+# Nickname -> simulator device name. robot and tool are the names the robotics sandbox functions use by
 # default.
 SIM_DEVICES = {"robot": "ur5e_robot", "tool": "ur5e_gripper", "camera": "ur5e_cell_camera"}
 
