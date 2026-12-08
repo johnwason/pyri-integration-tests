@@ -573,17 +573,19 @@ def test_camera_save_to_globals(sim_devices, variable_storage, camera_viewer_ser
             "capture_test",
             "capture_test_state",
         }
-        # The image says which camera it came from (its data_header's source_info, or the camera device); the state
-        # has no source
+        # The image says which camera it came from: the simulator camera's data_header has its device as the source.
+        # The state has no source
         source = image.source_info.source
         source_uuid = str(uuid.UUID(bytes=source.uuid[0]["uuid_bytes"].tobytes()))
-        assert source.name or source_uuid != str(uuid.UUID(int=0))
+        camera = sim_devices.getf_device_info("camera").device
+        assert source.name == util.SIM_DEVICES["camera"] == camera.name
+        assert source_uuid == str(uuid.UUID(bytes=camera.uuid[0]["uuid_bytes"].tobytes()))
         assert state.source_info.source.name == ""
         found = variable_storage.query_variables(json.dumps({"source.name": source.name, "source.uuid": source_uuid}))
         assert [(v.device, v.name) for v in found] == [("globals", "capture_test")]
-        # The stored PNG keeps the camera's data_header (the simulator camera sends one)
+        # The stored PNG keeps the camera's own data_header (its seqno counts frames from 1), not one the viewer made
         stored = variable_storage.getf_variable_value("globals", "capture_test").data
-        assert stored.image_info.data_header is not None
+        assert stored.image_info.data_header.seqno > 0
     finally:
         variable_storage.delete_bundle("globals", "capture_test", True)
     assert "capture_test_state" not in variable_storage.getf_variable_names("globals")
@@ -610,7 +612,7 @@ def test_camera_save_sequence(sim_devices, variable_storage, camera_viewer_servi
         filt = json.dumps({"device": "globals", "tags": {"$all": ["image_sequence:seq_test", "kind:image"]}})
         assert len(variable_storage.query_variables(filt)) == 3
         image = variable_storage.getf_variable_info("globals", "seq_test_capture_01_image")
-        assert image.source_info.source.name or bool(image.source_info.source.uuid[0]["uuid_bytes"].any())
+        assert image.source_info.source.name == util.SIM_DEVICES["camera"]
     finally:
         variable_storage.delete_bundle("globals", "seq_test", True)
     assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_test")]
