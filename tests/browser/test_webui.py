@@ -375,6 +375,37 @@ def test_globals_bundles_and_show_quiet(webui, variable_storage):
     expect(cell("web_bundle_b")).to_have_count(0, timeout=30000)
 
 
+def test_configuration_selector(webui, sim_devices, variable_storage):
+    """The Devices panel's configuration selector switches the active devices; the Globals list shows which
+    globals are per-configuration"""
+    variable_storage.add_configuration("it_web", "integration test")
+    util.add_global(variable_storage, "web_config_global", "string", "x")
+    variable_storage.setf_variable_per_configuration("globals", "web_config_global", True)
+    try:
+        open_panel(webui, "Devices")
+        dropdown = webui.locator(".pyri-configuration:visible").first
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: default", timeout=30000)
+        expect(exact_cell(webui, "robot")).to_have_count(1, timeout=30000)
+        dropdown.locator(".dropdown-toggle").click()
+        dropdown.locator(".dropdown-item", has_text="it_web").click()
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: it_web", timeout=30000)
+        expect(exact_cell(webui, "robot")).to_have_count(0, timeout=30000)
+        assert variable_storage.getf_current_configuration() == "it_web"
+
+        open_panel(webui, "Globals")
+        expect(exact_cell(webui, "per configuration (it_web)")).to_have_count(1, timeout=30000)
+
+        open_panel(webui, "Devices")
+        dropdown.locator(".dropdown-toggle").click()
+        dropdown.locator(".dropdown-item", has_text="default").click()
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: default", timeout=30000)
+        expect(exact_cell(webui, "robot")).to_have_count(1, timeout=30000)
+    finally:
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_variable("globals", "web_config_global")
+        variable_storage.delete_configuration("it_web")
+
+
 def test_camera_list_follows_devices(webui, sim_devices):
     """The Cameras list shows cameras added and removed in the device manager, without Refresh Table"""
     device_manager = sim_devices

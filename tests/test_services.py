@@ -530,3 +530,121 @@ def test_camera_save_sequence(sim_devices, variable_storage, camera_viewer_servi
     finally:
         variable_storage.delete_bundle("globals", "seq_test", True)
     assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_test")]
+
+
+def _errorname(e):
+    return getattr(e, "errorname", "") or ""
+
+
+def test_configurations(variable_storage):
+    """A per-configuration global has a value for each configuration; the current configuration picks it"""
+    assert variable_storage.getf_current_configuration() == "default"
+    variable_storage.add_configuration("it_sim", "integration test")
+    util.add_global(variable_storage, "config_speed", "string", "real")
+    variable_storage.setf_variable_per_configuration("globals", "config_speed", True)
+    gen = variable_storage.getf_variable_changes('{"device": "globals", "name": "config_speed"}')
+    try:
+        variable_storage.setf_current_configuration("it_sim")
+        info = variable_storage.getf_variable_info("globals", "config_speed")
+        assert info.per_configuration and info.configuration == "it_sim"
+        with pytest.raises(RR.RobotRaconteurException) as e:
+            variable_storage.getf_variable_value("globals", "config_speed")
+        assert "VariableConfigurationValueNotFound" in _errorname(e.value)
+        variable_storage.setf_variable_value("globals", "config_speed", RR.VarValue("sim", "string"))
+        variable_storage.setf_current_configuration("default")
+        assert variable_storage.getf_variable_value("globals", "config_speed").data == "real"
+        assert variable_storage.getf_variable_value_for_configuration("globals", "config_speed", "it_sim").data == "sim"
+        assert variable_storage.getf_variable_configurations("globals", "config_speed") == ["default", "it_sim"]
+
+        change_types = {
+            v: k
+            for k, v in RR.RobotRaconteurNode.s.GetConstants("tech.pyri.variable_storage", variable_storage)[
+                "VariableChangeType"
+            ].items()
+        }
+        got = []
+        t = time.monotonic()
+        while len(got) < 5 and time.monotonic() - t < 30:
+            got.extend((change_types[c.change_type], c.name, c.configuration) for c in gen.Next().changes)
+        assert got == [
+            ("configuration", "", "it_sim"),
+            ("value", "config_speed", "it_sim"),
+            ("value", "config_speed", "it_sim"),
+            ("configuration", "", "default"),
+            ("value", "config_speed", "default"),
+        ]
+    finally:
+        gen.Close()
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_variable("globals", "config_speed")
+        variable_storage.delete_configuration("it_sim")
+    assert [c.name for c in variable_storage.getf_configurations()] == ["default"]
+
+
+def test_device_manager_configurations(sim_devices, variable_storage):
+    """The robot is in the default configuration: in another one it is not active, and PyRI's services are"""
+
+    def active():
+        return {d.nickname for d in sim_devices.getf_active_devices()}
+
+    assert "robot" in active()
+    variable_storage.add_configuration("it_other", "integration test")
+    try:
+        variable_storage.setf_current_configuration("it_other")
+        names = active()
+        assert "robot" not in names and "camera" not in names
+        assert util.DEFAULT_DEVICES <= names
+        # The same nickname can be another device in this configuration
+        detected = {str(d.device.name): d.device for d in sim_devices.getf_detected_devices()}
+        sim_devices.add_device(detected[util.SIM_DEVICES["tool"]], "robot", [])
+        assert "robot" in active()
+        assert str(sim_devices.getf_device_info("robot").device.name) == util.SIM_DEVICES["tool"]
+        sim_devices.remove_device("robot")
+        assert "robot" not in active()
+    finally:
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_configuration("it_other")
+    assert {"robot", "tool", "camera"} <= active()
+    assert str(sim_devices.getf_device_info("robot").device.name) == util.SIM_DEVICES["robot"]
+
+
+def test_configuration_refused_while_program_runs(variable_storage, sandbox, program_master):
+    """The program master marks a running program with program/program_master_running"""
+    variable_storage.add_configuration("it_refused", "integration test")
+    util.add_procedure(variable_storage, "program_slow_step", "def program_slow_step():\n    time_wait(4)\n", "pyri")
+    program = util.make_program(program_master, [("slow", "program_slow_step")])
+    persistence, protection = util._var_consts(variable_storage)
+    variable_storage.add_variable3(
+        new_variable_definition(
+            RR.RobotRaconteurNode.s,
+            variable_storage,
+            "program",
+            "main",
+            "tech.pyri.program_master.PyriProgram",
+            RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
+            ["system:program"],
+            persistence=persistence["const"],
+            doc="integration test",
+        ),
+        True,
+    )
+    try:
+        program_master.load_program("main")
+        program_master.clear_step_pointer()
+        program_master.run()
+        util.wait_for(
+            lambda: "program_master_running" in variable_storage.getf_variable_names("program"),
+            timeout=10,
+            message="the program master did not mark the program running",
+        )
+        with pytest.raises(RR.InvalidOperationException):
+            variable_storage.setf_current_configuration("it_refused")
+        util.wait_for(
+            lambda: "program_master_running" not in variable_storage.getf_variable_names("program"),
+            timeout=30,
+            message="the program master did not clear the running mark",
+        )
+        variable_storage.setf_current_configuration("it_refused")
+    finally:
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_configuration("it_refused")
