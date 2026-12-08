@@ -743,6 +743,12 @@ def test_variable_storage_starts_with_existing_database(tmp_path, pyri_env):
     finally:
         node.Shutdown()
 
+    # Its own device name: the session's variable storage holds the default one
+    info_file = tmp_path / "info.yml"
+    info_file.write_text(
+        "device:\n  name: pyri_variable_storage_restart_test\n"
+        "implemented_types:\n  - com.robotraconteur.device.Device\n  - tech.pyri.variable_storage.VariableStorage\n"
+    )
     log = tmp_path / "variable_storage.txt"
     with open(log, "w") as f:
         p = subprocess.Popen(
@@ -753,6 +759,7 @@ def test_variable_storage_starts_with_existing_database(tmp_path, pyri_env):
                 f"--db-file={db_file}",
                 "--robotraconteur-tcp-port=59951",
                 "--robotraconteur-nodename=pyri_variable_storage_restart_test",
+                f"--device-info-file={info_file}",
             ],
             stdout=f,
             stderr=subprocess.STDOUT,
