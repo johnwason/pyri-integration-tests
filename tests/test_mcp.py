@@ -14,8 +14,6 @@ pytest.importorskip("pyri.mcp")
 
 from mcp import Client, StdioServerParameters  # noqa: E402
 
-from conftest import _console_script  # noqa: E402
-
 
 def _result(r):
     assert not r.is_error, r.content
@@ -32,7 +30,7 @@ def _error(r):
 @pytest.fixture
 def mcp_server(pyri_core, pyri_env, tmp_path):
     params = StdioServerParameters(
-        command=_console_script("pyri-mcp"),
+        command=util.console_script("pyri-mcp"),
         args=["--device-manager-url", util.DEVICE_MANAGER_URL, "--checkout-dir", str(tmp_path / "checkout")],
         env=pyri_env,
         cwd=str(tmp_path),

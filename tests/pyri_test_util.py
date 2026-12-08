@@ -1,8 +1,11 @@
 """Helpers for the PyRI integration tests: service URLs, waiting, and storing procedures and programs"""
 
 import json
+import shutil
+import sys
 import time
 import uuid
+from pathlib import Path
 
 import RobotRaconteur as RR
 from RobotRaconteur.Client import RRN
@@ -54,6 +57,14 @@ def wait_for(fn, timeout, message, interval=0.5):
         if time.monotonic() > t_end:
             raise TimeoutError(f"Timed out: {message}" + (f" (last error: {last_exc})" if last_exc else ""))
         time.sleep(interval)
+
+
+def console_script(name):
+    """The path of an installed console script, preferring the one next to this Python. Here rather than in
+    conftest.py: tests/browser has its own conftest.py, so "from conftest import" can find the wrong one"""
+    exe = shutil.which(name, path=str(Path(sys.executable).parent)) or shutil.which(name)
+    assert exe is not None, f"{name} is not installed"
+    return exe
 
 
 def connect(url):
