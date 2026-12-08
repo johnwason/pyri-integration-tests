@@ -90,7 +90,7 @@ def add_procedure(var_storage, name, src, kind):
             name,
             "string",
             RR.VarValue(src, "string"),
-            [kind],
+            [f"procedure:{kind}"],
             persistence=persistence["const"],
             doc="integration test",
         ),

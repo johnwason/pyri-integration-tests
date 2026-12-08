@@ -256,7 +256,7 @@ def test_jog_joint_pose_save_and_load(webui, sim_devices, variable_storage):
         variable_storage.delete_variable("globals", "jog_saved_pose")
 
     loaded = [20.0, -70.0, 70.0, -100.0, -90.0, 5.0]
-    util.add_global(variable_storage, "jog_loaded_pose", "double[]", np.deg2rad(loaded), tags=["joint_pose"])
+    util.add_global(variable_storage, "jog_loaded_pose", "double[]", np.deg2rad(loaded), tags=["kind:joint_pose"])
     try:
         visible_button(webui, "Refresh").click()
         pose_select = editor.locator("select")
@@ -340,6 +340,39 @@ def test_lists_follow_changes(webui, variable_storage):
     expect(cell("global_made_elsewhere")).to_have_count(1, timeout=30000)
     variable_storage.delete_variable("globals", "global_made_elsewhere")
     expect(cell("global_made_elsewhere")).to_have_count(0, timeout=30000)
+
+
+def test_globals_bundles_and_show_quiet(webui, variable_storage):
+    """The Globals list shows a bundle as a row that expands to its members; quiet globals show only in an expanded
+    bundle, or with Show quiet"""
+
+    def cell(text):
+        return exact_cell(webui, text)
+
+    util.add_global(variable_storage, "web_bundle_a", "string", "a", tags=["bundle:web_bundle=1", "display:quiet"])
+    util.add_global(variable_storage, "web_bundle_b", "string", "b", tags=["bundle:web_bundle=2"])
+    try:
+        open_panel(webui, "Globals")
+        expect(cell("web_bundle")).to_have_count(1, timeout=30000)
+        expect(cell("web_bundle_b")).to_have_count(1)
+        expect(cell("web_bundle_a")).to_have_count(0)
+
+        toggle = webui.locator("tr:visible", has=cell("web_bundle")).locator(".pyri_bundle_toggle")
+        toggle.click()
+        expect(cell("web_bundle_a")).to_have_count(1, timeout=10000)
+        expect(cell("web_bundle_b")).to_have_count(2)
+        toggle.click()
+        expect(cell("web_bundle_a")).to_have_count(0, timeout=10000)
+
+        show_quiet = webui.locator(".pyri-show-quiet:visible")
+        show_quiet.click()
+        expect(cell("web_bundle_a")).to_have_count(1, timeout=10000)
+        show_quiet.click()
+        expect(cell("web_bundle_a")).to_have_count(0, timeout=10000)
+    finally:
+        variable_storage.delete_bundle("globals", "web_bundle", True)
+    expect(cell("web_bundle")).to_have_count(0, timeout=30000)
+    expect(cell("web_bundle_b")).to_have_count(0, timeout=30000)
 
 
 def test_camera_list_follows_devices(webui, sim_devices):

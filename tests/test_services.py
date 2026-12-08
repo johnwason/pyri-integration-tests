@@ -98,6 +98,69 @@ def test_variable_changes(variable_storage):
         variable_storage.getf_variable_changes('{"name": {"$regex": "x"}}')
 
 
+def test_variable_tags_and_queries(variable_storage):
+    """Tags are checked against the tag definitions, and queries are MongoDB filters over the variables"""
+    categories = {c.category: c for c in variable_storage.getf_tag_categories()}
+    assert {"kind", "procedure", "bundle", "display", "system"} <= set(categories)
+    assert categories["image_capture"].bundle_attribute
+    assert "joint_pose" in {d.name for d in variable_storage.getf_tag_definitions("kind")}
+
+    util.add_global(variable_storage, "tags_test_pose", "double[]", np.zeros(6), tags=["kind:joint_pose"])
+    try:
+        filt = json.dumps({"device": "globals", "tags": "kind:joint_pose"})
+        assert "tags_test_pose" in [v.name for v in variable_storage.query_variables(filt)]
+        assert variable_storage.query_variables_count(filt) >= 1
+        assert variable_storage.query_tag_values('{"device": "globals"}', "kind")["joint_pose"] >= 1
+
+        # An undefined tag is refused until it is defined
+        with pytest.raises(RR.RobotRaconteurException) as e:
+            variable_storage.update_variable_tags("globals", "tags_test_pose", [], ["kind:integration_test_kind"])
+        assert "VariableTagNotDefined" in e.value.errorname
+        definition = RR.RobotRaconteurNode.s.NewStructure("tech.pyri.variable_storage.TagDefinition", variable_storage)
+        definition.category = "kind"
+        definition.name = "integration_test_kind"
+        definition.doc = "integration test"
+        definition.color = ""
+        definition.param_type = "none"
+        definition.source = ""
+        definition.extended = {}
+        variable_storage.add_tag_definition(definition)
+        variable_storage.update_variable_tags(
+            "globals", "tags_test_pose", ["kind:joint_pose"], ["kind:integration_test_kind"]
+        )
+        assert list(variable_storage.getf_variable_info("globals", "tags_test_pose").tags) == [
+            "kind:integration_test_kind"
+        ]
+    finally:
+        variable_storage.delete_variable("globals", "tags_test_pose")
+        try:
+            variable_storage.delete_tag_definition("kind", "integration_test_kind")
+        except Exception:
+            pass
+
+    with pytest.raises(RR.RobotRaconteurException):
+        variable_storage.query_variables('{"device": ')
+
+
+def test_bundles(variable_storage):
+    """Bundles are bundle: tags: members sort by their key, and deleting a bundle can delete its members"""
+    for i in (2, 1, 10):
+        util.add_global(variable_storage, f"bundle_test_{i}", "string", str(i))
+    for i in (2, 1, 10):
+        variable_storage.add_to_bundle("globals", "bundle_test", f"bundle_test_{i}", str(i))
+    assert "bundle_test" in variable_storage.getf_bundle_names("globals")
+    members = variable_storage.getf_bundle_variables("globals", "bundle_test")
+    assert [m.name for m in members] == ["bundle_test_1", "bundle_test_2", "bundle_test_10"]
+    variable_storage.remove_from_bundle("globals", "bundle_test", "bundle_test_10")
+    assert "bundle:bundle_test=10" not in variable_storage.getf_variable_info("globals", "bundle_test_10").tags
+    variable_storage.delete_bundle("globals", "bundle_test", True)
+    names = variable_storage.getf_variable_names("globals")
+    assert "bundle_test_1" not in names and "bundle_test_2" not in names
+    assert "bundle_test_10" in names
+    assert "bundle_test" not in variable_storage.getf_bundle_names("globals")
+    variable_storage.delete_variable("globals", "bundle_test_10")
+
+
 def test_sandbox_pyri_procedure(variable_storage, sandbox):
     util.add_procedure(
         variable_storage,
@@ -385,7 +448,7 @@ def test_program_master(variable_storage, sandbox, program_master):
             "main",
             "tech.pyri.program_master.PyriProgram",
             RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
-            ["program"],
+            ["system:program"],
             persistence=persistence["const"],
             doc="integration test",
         ),
@@ -423,3 +486,47 @@ def test_camera_capture(sim_devices, camera_viewer_service):
     assert decoded.shape[0] > 100 and decoded.shape[1] > 100
     # A blank or black frame means the simulator did not render the scene
     assert decoded.std() > 5
+
+
+def test_camera_save_to_globals(sim_devices, variable_storage, camera_viewer_service):
+    """A capture with the system state is a bundle: the image, and its state (quiet)"""
+    viewer = camera_viewer_service.get_camera_viewer("camera")
+    util.wait_for(viewer.capture_frame_preview, timeout=30, message="no frame from the camera viewer")
+    viewer.save_to_globals("capture_test", True)
+    try:
+        image = variable_storage.getf_variable_info("globals", "capture_test")
+        state = variable_storage.getf_variable_info("globals", "capture_test_state")
+        assert "kind:image" in image.tags and "image_capture:capture_test" in image.tags
+        assert "kind:system_state" in state.tags and "display:quiet" in state.tags
+        assert {m.name for m in variable_storage.getf_bundle_variables("globals", "capture_test")} == {
+            "capture_test",
+            "capture_test_state",
+        }
+    finally:
+        variable_storage.delete_bundle("globals", "capture_test", True)
+    assert "capture_test_state" not in variable_storage.getf_variable_names("globals")
+
+
+def test_camera_save_sequence(sim_devices, variable_storage, camera_viewer_service):
+    """A sequence is saved when the generator closes, as a bundle of capture bundles"""
+    viewer = camera_viewer_service.get_camera_viewer("camera")
+    util.wait_for(viewer.capture_frame_preview, timeout=30, message="no frame from the camera viewer")
+
+    gen = viewer.save_sequence_to_globals("seq_aborted", True)
+    gen.Next()
+    gen.Abort()
+    assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_aborted")]
+
+    gen = viewer.save_sequence_to_globals("seq_test", True)
+    for i in range(3):
+        assert gen.Next().captured_image_count == i + 1
+    gen.Close()
+    try:
+        members = [m.name for m in variable_storage.getf_bundle_variables("globals", "seq_test")]
+        assert members[:2] == ["seq_test_capture_01_image", "seq_test_capture_01_state"]
+        assert len(members) == 6
+        filt = json.dumps({"device": "globals", "tags": {"$all": ["image_sequence:seq_test", "kind:image"]}})
+        assert len(variable_storage.query_variables(filt)) == 3
+    finally:
+        variable_storage.delete_bundle("globals", "seq_test", True)
+    assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_test")]
