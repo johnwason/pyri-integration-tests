@@ -1,5 +1,6 @@
 """Integration tests of the PyRI services, run by pyri-core, with the mini training simulator as the robot cell"""
 
+import json
 import time
 
 import numpy as np
@@ -7,10 +8,11 @@ import pytest
 import RobotRaconteur as RR
 
 import pyri_test_util as util
+from pyri.util.variable_storage import new_variable_definition
 
 
 def test_default_devices_active(pyri_core):
-    active = {d.local_device_name for d in pyri_core.getf_active_devices()}
+    active = {d.nickname for d in pyri_core.getf_active_devices()}
     assert util.DEFAULT_DEVICES <= active
 
 
@@ -23,10 +25,10 @@ def test_sim_devices_detected(pyri_core):
 
 
 def test_sim_devices_added(sim_devices):
-    active = {d.local_device_name: d for d in sim_devices.getf_active_devices()}
-    for local_name, device_name in util.SIM_DEVICES.items():
-        assert local_name in active
-        assert str(active[local_name].device.name) == device_name
+    active = {d.nickname: d for d in sim_devices.getf_active_devices()}
+    for nickname, device_name in util.SIM_DEVICES.items():
+        assert nickname in active
+        assert str(active[nickname].device.name) == device_name
 
 
 def test_devices_states_wire(sim_devices):
@@ -94,6 +96,69 @@ def test_variable_changes(variable_storage):
 
     with pytest.raises(RR.InvalidArgumentException):
         variable_storage.getf_variable_changes('{"name": {"$regex": "x"}}')
+
+
+def test_variable_tags_and_queries(variable_storage):
+    """Tags are checked against the tag definitions, and queries are MongoDB filters over the variables"""
+    categories = {c.category: c for c in variable_storage.getf_tag_categories()}
+    assert {"kind", "procedure", "bundle", "display", "system"} <= set(categories)
+    assert categories["image_capture"].bundle_attribute
+    assert "joint_pose" in {d.name for d in variable_storage.getf_tag_definitions("kind")}
+
+    util.add_global(variable_storage, "tags_test_pose", "double[]", np.zeros(6), tags=["kind:joint_pose"])
+    try:
+        filt = json.dumps({"device": "globals", "tags": "kind:joint_pose"})
+        assert "tags_test_pose" in [v.name for v in variable_storage.query_variables(filt)]
+        assert variable_storage.query_variables_count(filt) >= 1
+        assert variable_storage.query_tag_values('{"device": "globals"}', "kind")["joint_pose"] >= 1
+
+        # An undefined tag is refused until it is defined
+        with pytest.raises(RR.RobotRaconteurException) as e:
+            variable_storage.update_variable_tags("globals", "tags_test_pose", [], ["kind:integration_test_kind"])
+        assert "VariableTagNotDefined" in e.value.errorname
+        definition = RR.RobotRaconteurNode.s.NewStructure("tech.pyri.variable_storage.TagDefinition", variable_storage)
+        definition.category = "kind"
+        definition.name = "integration_test_kind"
+        definition.doc = "integration test"
+        definition.color = ""
+        definition.param_type = "none"
+        definition.source = ""
+        definition.extended = {}
+        variable_storage.add_tag_definition(definition)
+        variable_storage.update_variable_tags(
+            "globals", "tags_test_pose", ["kind:joint_pose"], ["kind:integration_test_kind"]
+        )
+        assert list(variable_storage.getf_variable_info("globals", "tags_test_pose").tags) == [
+            "kind:integration_test_kind"
+        ]
+    finally:
+        variable_storage.delete_variable("globals", "tags_test_pose")
+        try:
+            variable_storage.delete_tag_definition("kind", "integration_test_kind")
+        except Exception:
+            pass
+
+    with pytest.raises(RR.RobotRaconteurException):
+        variable_storage.query_variables('{"device": ')
+
+
+def test_bundles(variable_storage):
+    """Bundles are bundle: tags: members sort by their key, and deleting a bundle can delete its members"""
+    for i in (2, 1, 10):
+        util.add_global(variable_storage, f"bundle_test_{i}", "string", str(i))
+    for i in (2, 1, 10):
+        variable_storage.add_to_bundle("globals", "bundle_test", f"bundle_test_{i}", str(i))
+    assert "bundle_test" in variable_storage.getf_bundle_names("globals")
+    members = variable_storage.getf_bundle_variables("globals", "bundle_test")
+    assert [m.name for m in members] == ["bundle_test_1", "bundle_test_2", "bundle_test_10"]
+    variable_storage.remove_from_bundle("globals", "bundle_test", "bundle_test_10")
+    assert "bundle:bundle_test=10" not in variable_storage.getf_variable_info("globals", "bundle_test_10").tags
+    variable_storage.delete_bundle("globals", "bundle_test", True)
+    names = variable_storage.getf_variable_names("globals")
+    assert "bundle_test_1" not in names and "bundle_test_2" not in names
+    assert "bundle_test_10" in names
+    assert "bundle_test" not in variable_storage.getf_bundle_names("globals")
+    variable_storage.delete_variable("globals", "bundle_test_10")
 
 
 def test_sandbox_pyri_procedure(variable_storage, sandbox):
@@ -178,12 +243,109 @@ def test_sandbox_blockly_procedure(variable_storage, sandbox):
     assert res.result_code == "SUCCESS"
 
 
+def test_sandbox_tags_bundles_configurations(variable_storage, sandbox):
+    """The sandbox functions for tags, bundles, configurations and queries"""
+    src = "\n".join(
+        [
+            "def test_sandbox_tags():",
+            '    global_variable_add("sbx_b", "number", 2.0, "temporary", None, ["bundle:sbx=2"])',
+            '    global_variable_add("sbx_a", "number", 1.0, "temporary", None, ["bundle:sbx=1"])',
+            '    global_variable_add("sbx_c", "string", "c", "temporary", None)',
+            '    global_bundle_add("sbx", "sbx_c", 10)',
+            '    print(global_bundle_variables("sbx"))',
+            '    print("sbx" in global_bundle_names())',
+            '    global_variable_tag_add("sbx_a", "kind:joint_pose")',
+            '    print(global_variable_tags("sbx_a"))',
+            '    print(global_variables_with_tag("kind:joint_pose"))',
+            '    print(global_variable_query({"tags": "kind:joint_pose", "tag": {"$elemMatch": {"category": "bundle", "name": "sbx"}}}))',
+            '    print(global_variable_query_count({"$expr": {"$eq": [{"$indexOfBytes": ["$name", "sbx_"]}, 0]}}))',
+            '    global_variable_tag_remove("sbx_a", "kind:joint_pose")',
+            '    global_bundle_remove("sbx", "sbx_c")',
+            '    print(global_bundle_variables("sbx"))',
+            "    print(config_current())",
+            '    print(global_variable_get_for_config("sbx_b", "default"))',
+            '    for n in ["sbx_a", "sbx_b", "sbx_c"]:',
+            "        global_variable_delete(n)",
+        ]
+    )
+    util.add_procedure(variable_storage, "test_sandbox_tags", src, "pyri")
+    res = util.run_procedure(sandbox, "test_sandbox_tags")
+    assert list(res.printed) == [
+        "['sbx_a', 'sbx_b', 'sbx_c']",
+        "True",
+        "['bundle:sbx=1', 'kind:joint_pose']",
+        "['sbx_a']",
+        "['sbx_a']",
+        "3",
+        "['sbx_a', 'sbx_b']",
+        "default",
+        "2.0",
+    ]
+
+
+def test_sandbox_tags_blocks(variable_storage, sandbox):
+    """The Globals blocks for configurations and tags"""
+    util.add_global(variable_storage, "blk_tagged", "string", "x", tags=["bundle:blk"])
+
+    def block(block_type, fields=None, inputs=None, next_block=None):
+        b = {"type": block_type, "id": block_type + str(id(fields)), "fields": fields or {}}
+        if inputs:
+            b["inputs"] = inputs
+        if next_block:
+            b["next"] = {"block": next_block}
+        return b
+
+    def print_block(value, next_block=None):
+        return block("text_print", inputs={"TEXT": {"block": value}}, next_block=next_block)
+
+    stack = print_block(
+        block("config_current"),
+        print_block(block("global_variables_with_tag", {"TAG": "bundle:blk"})),
+    )
+    proc = block("procedures_defnoreturn", {"NAME": "test_tags_blocks"}, {"STACK": {"block": stack}})
+    util.add_procedure(
+        variable_storage, "test_tags_blocks", {"blocks": {"languageVersion": 0, "blocks": [proc]}}, "blockly"
+    )
+    try:
+        res = util.run_procedure(sandbox, "test_tags_blocks")
+        assert list(res.printed) == ["default", "['blk_tagged']"]
+    finally:
+        variable_storage.delete_variable("globals", "blk_tagged")
+
+
+def test_pose_rpy_radians(pyri_core, variable_storage, sandbox):
+    """Pose roll, pitch and yaw are in radians in the geometry sandbox functions (REP 103), and procedures that
+    work in degrees convert"""
+    util.add_procedure(
+        variable_storage,
+        "test_pose_rpy",
+        "\n".join(
+            [
+                "def test_pose_rpy():",
+                "    p = geometry_pose_new(1, 2, 3, 0.1, 0.2, 0.3)",
+                "    print(geometry_pose_component_get(p, 'X'))",
+                "    print(geometry_pose_component_get(p, 'R_R'))",
+                "    print(geometry_pose_component_get(p, 'R_P'))",
+                "    print(geometry_pose_component_get(p, 'R_Y'))",
+                "    p = geometry_pose_component_set(p, 'R_Y', geometry_degrees_to_radians(90))",
+                "    print(geometry_radians_to_degrees(geometry_pose_component_get(p, 'R_Y')))",
+            ]
+        ),
+        "pyri",
+    )
+    res = util.run_procedure(sandbox, "test_pose_rpy")
+    np.testing.assert_allclose([float(v) for v in res.printed[:4]], [1, 0.1, 0.2, 0.3], atol=1e-9)
+    assert float(res.printed[4]) == pytest.approx(90)
+
+
 def _sim_joint_position(mini_sim):
+    """The simulator robot's joint position, in degrees (for readable test values)"""
     return np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position)
 
 
 def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
-    """robot_movej in a procedure moves the simulator robot through the robotics motion service"""
+    """robot_movej in a procedure moves the simulator robot through the robotics motion service. Joint positions
+    are in radians: robot_movej takes them and robot_get_joint_position returns them."""
     target = [10.0, -80.0, 80.0, -90.0, -80.0, 15.0]
     util.add_procedure(
         variable_storage,
@@ -191,14 +353,37 @@ def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
         "\n".join(
             [
                 "def test_movej():",
-                f"    robot_movej({target!r}, 100, True)",
+                f"    robot_movej({np.deg2rad(target).tolist()!r}, 100, True)",
                 "    print(robot_get_joint_position())",
             ]
         ),
         "pyri",
     )
-    util.run_procedure(sandbox, "test_movej", timeout=120)
+    res = util.run_procedure(sandbox, "test_movej", timeout=120)
     np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+    printed = json.loads(res.printed[-1])
+    np.testing.assert_allclose(printed, np.deg2rad(target), atol=0.01)
+
+
+def test_robot_movej_degrees(sim_devices, variable_storage, sandbox, mini_sim):
+    """A procedure that works in degrees converts with geometry_degrees_to_radians and
+    geometry_radians_to_degrees"""
+    target = [5.0, -85.0, 85.0, -90.0, -85.0, 10.0]
+    util.add_procedure(
+        variable_storage,
+        "test_movej_degrees",
+        "\n".join(
+            [
+                "def test_movej_degrees():",
+                f"    robot_movej(geometry_degrees_to_radians({target!r}), 100, True)",
+                "    print(geometry_radians_to_degrees(robot_get_joint_position()))",
+            ]
+        ),
+        "pyri",
+    )
+    res = util.run_procedure(sandbox, "test_movej_degrees", timeout=120)
+    np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+    np.testing.assert_allclose(json.loads(res.printed[-1]), target, atol=0.5)
 
 
 def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
@@ -212,7 +397,7 @@ def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
         "\n".join(
             [
                 "def test_jog_start():",
-                "    robot_movej([10.0, -80.0, 80.0, -90.0, -80.0, 15.0], 100, True)",
+                "    robot_movej(geometry_degrees_to_radians([10.0, -80.0, 80.0, -90.0, -80.0, 15.0]), 100, True)",
             ]
         ),
         "pyri",
@@ -247,7 +432,8 @@ def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
 
 
 def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
-    """The same through a Blockly procedure, using the PyRI robotics blocks"""
+    """The same through a Blockly procedure, using the PyRI robotics blocks, with the joint position in degrees
+    converted by the degrees to radians block"""
     target = [0.0, -90.0, 90.0, -90.0, -90.0, 0.0]
     util.add_procedure(
         variable_storage,
@@ -269,18 +455,26 @@ def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
                                     "inputs": {
                                         "JOINT_VECTOR": {
                                             "block": {
-                                                "type": "lists_create_with",
-                                                "id": "list",
-                                                "extraState": {"itemCount": 6},
+                                                "type": "geometry_degrees_to_radians",
+                                                "id": "d2r",
                                                 "inputs": {
-                                                    f"ADD{i}": {
+                                                    "VALUE": {
                                                         "block": {
-                                                            "type": "math_number",
-                                                            "id": f"j{i}",
-                                                            "fields": {"NUM": v},
+                                                            "type": "lists_create_with",
+                                                            "id": "list",
+                                                            "extraState": {"itemCount": 6},
+                                                            "inputs": {
+                                                                f"ADD{i}": {
+                                                                    "block": {
+                                                                        "type": "math_number",
+                                                                        "id": f"j{i}",
+                                                                        "fields": {"NUM": v},
+                                                                    }
+                                                                }
+                                                                for i, v in enumerate(target)
+                                                            },
                                                         }
                                                     }
-                                                    for i, v in enumerate(target)
                                                 },
                                             }
                                         },
@@ -316,18 +510,18 @@ def test_program_master(variable_storage, sandbox, program_master):
 
     program = util.make_program(program_master, [("step_a", "program_step_a"), ("step_b", "program_step_b")])
     persistence, protection = util._var_consts(variable_storage)
-    variable_storage.add_variable2(
-        "program",
-        "main",
-        "tech.pyri.program_master.PyriProgram",
-        RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
-        ["program"],
-        {},
-        persistence["const"],
-        None,
-        protection["read_write"],
-        [],
-        "integration test",
+    variable_storage.add_variable3(
+        new_variable_definition(
+            RR.RobotRaconteurNode.s,
+            variable_storage,
+            "program",
+            "main",
+            "tech.pyri.program_master.PyriProgram",
+            RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
+            ["system:program"],
+            persistence=persistence["const"],
+            doc="integration test",
+        ),
         True,
     )
     program_master.load_program("main")
@@ -362,3 +556,221 @@ def test_camera_capture(sim_devices, camera_viewer_service):
     assert decoded.shape[0] > 100 and decoded.shape[1] > 100
     # A blank or black frame means the simulator did not render the scene
     assert decoded.std() > 5
+
+
+def test_camera_save_to_globals(sim_devices, variable_storage, camera_viewer_service):
+    """A capture with the system state is a bundle: the image, and its state (quiet)"""
+    viewer = camera_viewer_service.get_camera_viewer("camera")
+    util.wait_for(viewer.capture_frame_preview, timeout=30, message="no frame from the camera viewer")
+    viewer.save_to_globals("capture_test", True)
+    try:
+        image = variable_storage.getf_variable_info("globals", "capture_test")
+        state = variable_storage.getf_variable_info("globals", "capture_test_state")
+        assert "kind:image" in image.tags and "image_capture:capture_test" in image.tags
+        assert "kind:system_state" in state.tags and "display:quiet" in state.tags
+        assert {m.name for m in variable_storage.getf_bundle_variables("globals", "capture_test")} == {
+            "capture_test",
+            "capture_test_state",
+        }
+    finally:
+        variable_storage.delete_bundle("globals", "capture_test", True)
+    assert "capture_test_state" not in variable_storage.getf_variable_names("globals")
+
+
+def test_camera_save_sequence(sim_devices, variable_storage, camera_viewer_service):
+    """A sequence is saved when the generator closes, as a bundle of capture bundles"""
+    viewer = camera_viewer_service.get_camera_viewer("camera")
+    util.wait_for(viewer.capture_frame_preview, timeout=30, message="no frame from the camera viewer")
+
+    gen = viewer.save_sequence_to_globals("seq_aborted", True)
+    gen.Next()
+    gen.Abort()
+    assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_aborted")]
+
+    gen = viewer.save_sequence_to_globals("seq_test", True)
+    for i in range(3):
+        assert gen.Next().captured_image_count == i + 1
+    gen.Close()
+    try:
+        members = [m.name for m in variable_storage.getf_bundle_variables("globals", "seq_test")]
+        assert members[:2] == ["seq_test_capture_01_image", "seq_test_capture_01_state"]
+        assert len(members) == 6
+        filt = json.dumps({"device": "globals", "tags": {"$all": ["image_sequence:seq_test", "kind:image"]}})
+        assert len(variable_storage.query_variables(filt)) == 3
+    finally:
+        variable_storage.delete_bundle("globals", "seq_test", True)
+    assert not [n for n in variable_storage.getf_variable_names("globals") if n.startswith("seq_test")]
+
+
+def _errorname(e):
+    return getattr(e, "errorname", "") or ""
+
+
+def test_configurations(variable_storage):
+    """A per-configuration global has a value for each configuration; the current configuration picks it"""
+    assert variable_storage.getf_current_configuration() == "default"
+    variable_storage.add_configuration("it_sim", "integration test")
+    util.add_global(variable_storage, "config_speed", "string", "real")
+    variable_storage.setf_variable_per_configuration("globals", "config_speed", True)
+    gen = variable_storage.getf_variable_changes('{"device": "globals", "name": "config_speed"}')
+    try:
+        variable_storage.setf_current_configuration("it_sim")
+        info = variable_storage.getf_variable_info("globals", "config_speed")
+        assert info.per_configuration and info.configuration == "it_sim"
+        with pytest.raises(RR.RobotRaconteurException) as e:
+            variable_storage.getf_variable_value("globals", "config_speed")
+        assert "VariableConfigurationValueNotFound" in _errorname(e.value)
+        variable_storage.setf_variable_value("globals", "config_speed", RR.VarValue("sim", "string"))
+        variable_storage.setf_current_configuration("default")
+        assert variable_storage.getf_variable_value("globals", "config_speed").data == "real"
+        assert variable_storage.getf_variable_value_for_configuration("globals", "config_speed", "it_sim").data == "sim"
+        assert variable_storage.getf_variable_configurations("globals", "config_speed") == ["default", "it_sim"]
+
+        change_types = {
+            v: k
+            for k, v in RR.RobotRaconteurNode.s.GetConstants("tech.pyri.variable_storage", variable_storage)[
+                "VariableChangeType"
+            ].items()
+        }
+        got = []
+        t = time.monotonic()
+        while len(got) < 5 and time.monotonic() - t < 30:
+            got.extend((change_types[c.change_type], c.name, c.configuration) for c in gen.Next().changes)
+        assert got == [
+            ("configuration", "", "it_sim"),
+            ("value", "config_speed", "it_sim"),
+            ("value", "config_speed", "it_sim"),
+            ("configuration", "", "default"),
+            ("value", "config_speed", "default"),
+        ]
+    finally:
+        gen.Close()
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_variable("globals", "config_speed")
+        variable_storage.delete_configuration("it_sim")
+    assert [c.name for c in variable_storage.getf_configurations()] == ["default"]
+
+
+def test_device_manager_configurations(sim_devices, variable_storage):
+    """The robot is in the default configuration: in another one it is not active, and PyRI's services are"""
+
+    def active():
+        return {d.nickname for d in sim_devices.getf_active_devices()}
+
+    assert "robot" in active()
+    variable_storage.add_configuration("it_other", "integration test")
+    try:
+        variable_storage.setf_current_configuration("it_other")
+        names = active()
+        assert "robot" not in names and "camera" not in names
+        assert util.DEFAULT_DEVICES <= names
+        # The same nickname can be another device in this configuration
+        detected = {str(d.device.name): d.device for d in sim_devices.getf_detected_devices()}
+        sim_devices.add_device(detected[util.SIM_DEVICES["tool"]], "robot", [])
+        assert "robot" in active()
+        assert str(sim_devices.getf_device_info("robot").device.name) == util.SIM_DEVICES["tool"]
+        sim_devices.remove_device("robot")
+        assert "robot" not in active()
+    finally:
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_configuration("it_other")
+    assert {"robot", "tool", "camera"} <= active()
+    assert str(sim_devices.getf_device_info("robot").device.name) == util.SIM_DEVICES["robot"]
+
+
+def test_configuration_refused_while_program_runs(variable_storage, sandbox, program_master):
+    """The program master marks a running program with program/program_master_running"""
+    variable_storage.add_configuration("it_refused", "integration test")
+    util.add_procedure(variable_storage, "program_slow_step", "def program_slow_step():\n    time_wait(4)\n", "pyri")
+    program = util.make_program(program_master, [("slow", "program_slow_step")])
+    persistence, protection = util._var_consts(variable_storage)
+    variable_storage.add_variable3(
+        new_variable_definition(
+            RR.RobotRaconteurNode.s,
+            variable_storage,
+            "program",
+            "main",
+            "tech.pyri.program_master.PyriProgram",
+            RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
+            ["system:program"],
+            persistence=persistence["const"],
+            doc="integration test",
+        ),
+        True,
+    )
+    try:
+        program_master.load_program("main")
+        program_master.clear_step_pointer()
+        program_master.run()
+        util.wait_for(
+            lambda: "program_master_running" in variable_storage.getf_variable_names("program"),
+            timeout=10,
+            message="the program master did not mark the program running",
+        )
+        with pytest.raises(RR.InvalidOperationException):
+            variable_storage.setf_current_configuration("it_refused")
+        util.wait_for(
+            lambda: "program_master_running" not in variable_storage.getf_variable_names("program"),
+            timeout=30,
+            message="the program master did not clear the running mark",
+        )
+        variable_storage.setf_current_configuration("it_refused")
+    finally:
+        variable_storage.setf_current_configuration("default")
+        variable_storage.delete_configuration("it_refused")
+
+
+def test_variable_storage_starts_with_existing_database(tmp_path, pyri_env):
+    """The variable storage service starts on a database that already has variables (as on a second run of
+    pyri-core): it opens the database before it registers its robdefs"""
+    import subprocess
+    import sys
+
+    import RobotRaconteurCompanion as RRC
+    from pyri.plugins import robdef as robdef_plugins
+    from pyri.variable_storage.storage import VariableStorageDB
+
+    db_file = tmp_path / "existing.db"
+    node = RR.RobotRaconteurNode()
+    node.Init(1)
+    try:
+        RRC.RegisterStdRobDefServiceTypes(node)
+        robdef_plugins.register_all_plugin_robdefs(node)
+        db = VariableStorageDB(f"sqlite:///{db_file}", node=node)
+        db.RRServiceObjectInit(None, "")
+        db.add_variable3(new_variable_definition(node, None, "globals", "existing", "string", "x"), False)
+        db.close()
+    finally:
+        node.Shutdown()
+
+    # Its own device name: the session's variable storage holds the default one
+    info_file = tmp_path / "info.yml"
+    info_file.write_text(
+        "device:\n  name: pyri_variable_storage_restart_test\n"
+        "implemented_types:\n  - com.robotraconteur.device.Device\n  - tech.pyri.variable_storage.VariableStorage\n"
+    )
+    log = tmp_path / "variable_storage.txt"
+    with open(log, "w") as f:
+        p = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "pyri.variable_storage",
+                f"--db-file={db_file}",
+                "--robotraconteur-tcp-port=59951",
+                "--robotraconteur-nodename=pyri_variable_storage_restart_test",
+                f"--device-info-file={info_file}",
+            ],
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            env=pyri_env,
+        )
+        try:
+            time.sleep(8)
+            assert p.poll() is None, f"The variable storage exited:\n{log.read_text()}"
+        finally:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()

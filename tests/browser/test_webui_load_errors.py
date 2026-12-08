@@ -62,6 +62,23 @@ def test_python_startup_error(page, webui_url):
     page.goto(webui_url)
     box = expect_load_error(page, "Starting the WebUI failed", "KeyError: 'device_manager_url'")
     expect(box.locator(".pyri-load-error-details")).to_contain_text("Traceback (most recent call last)")
+    # The test setup's static data directory matches the installed packages: no note about it
+    expect(box.locator(".pyri-load-error-note")).to_have_count(0)
+
+
+def test_stale_browser_packages(page, webui_url):
+    """When the static data directory doesn't match the installed packages, the error box says so, with the fix"""
+
+    def change(config):
+        config.pop("device_manager_url")
+        config["install_changes"] = ["pyri-common changed from version 0.4.0 to 0.5.0"]
+
+    _change_config(page, change)
+    page.goto(webui_url)
+    box = expect_load_error(page, "Starting the WebUI failed", "KeyError: 'device_manager_url'")
+    note = box.locator(".pyri-load-error-note")
+    expect(note).to_contain_text("run pyri-webui-install")
+    expect(note).to_contain_text("pyri-common changed from version 0.4.0 to 0.5.0")
 
 
 def test_no_device_manager(page, webui_url):

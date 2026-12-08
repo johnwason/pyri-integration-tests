@@ -15,6 +15,10 @@
 #   PYRI_TEST_OUT   Directory for the logs (default: a new directory under /tmp)
 #   PYRI_WEBUI_STATIC  WebUI static data directory for --browser (default /tmp/pyri-integration-tests-webui-static;
 #                   kept between runs, so the downloads are reused)
+#   PYRI_DOWNLOAD_CACHE  Download cache for --browser (default /tmp/pyri-integration-tests-cache): pip's cache and
+#                   the third-party browser wheels. The WebUI setup first resolves the wheels from this cache with no
+#                   network, and uses the package indexes only when something is missing.
+#   REFRESH_DOWNLOADS  Set to 1 to resolve the browser wheels with the package indexes (for newer versions)
 #   REBUILD_IMAGE   Set to 1 to rebuild the image (it is also rebuilt when the Containerfile changes)
 set -eu
 
@@ -86,19 +90,35 @@ cd /work'
 extra_run_args=""
 if [ $browser = 1 ]; then
     static="${PYRI_WEBUI_STATIC:-/tmp/pyri-integration-tests-webui-static}"
-    mkdir -p "$static"
+    cache="${PYRI_DOWNLOAD_CACHE:-/tmp/pyri-integration-tests-cache}"
+    mkdir -p "$static" "$cache/pip" "$cache/wheels"
     echo "Setting up the WebUI static data directory $static"
     # shellcheck disable=SC2046
     # The server packages declare what the browser needs (webui_resources.json), so they are installed (without
     # their dependencies: only the declarations are read). The local browser packages replace the declared ones.
     # shellcheck disable=SC2086
-    podman run --rm $(mounts $BROWSER_PACKAGES $DECLARING_PACKAGES) -v "$static:/static:Z" \
+    podman run --rm $(mounts $BROWSER_PACKAGES $DECLARING_PACKAGES) -v "$static:/static:Z" -v "$cache:/cache:Z" \
+        -e PIP_CACHE_DIR=/cache/pip -e REFRESH_DOWNLOADS="${REFRESH_DOWNLOADS:-0}" \
         -e PACKAGES="$BROWSER_PACKAGES $DECLARING_PACKAGES" -e DECLARING_PACKAGES="$DECLARING_PACKAGES" "$image" \
         sh -euc "$COPY_SOURCES"'
         pip install --quiet --root-user-action=ignore --disable-pip-version-check --no-deps --no-build-isolation \
             $(for p in $DECLARING_PACKAGES; do echo "./$p"; done)
-        pyri-webui-install --static-data-dir /static ./pyri-common ./pyri-webui-browser ./pyri-robotics-browser \
-            ./pyri-vision-browser -- --no-build-isolation --disable-pip-version-check --quiet
+        webui_install() {
+            pyri-webui-install --static-data-dir /static "$@" ./pyri-common ./pyri-webui-browser \
+                ./pyri-robotics-browser ./pyri-vision-browser -- --no-build-isolation --disable-pip-version-check \
+                --quiet --find-links /cache/wheels
+        }
+        # First from the download cache, with no network; the package indexes only when something is missing
+        if [ "$REFRESH_DOWNLOADS" != 1 ] && webui_install --offline > /tmp/offline.txt 2>&1; then
+            echo "WebUI setup: everything came from the download cache"
+        else
+            [ "$REFRESH_DOWNLOADS" = 1 ] || echo "WebUI setup: not everything is in the download cache; using the package indexes"
+            webui_install
+        fi
+        # Keep the third-party wheels for the next run (the PyRI packages are built from the source tree each time)
+        for w in /static/wheels/*.whl; do
+            case "${w##*/}" in pyri_*) ;; *) [ -e "/cache/wheels/${w##*/}" ] || cp "$w" /cache/wheels/ ;; esac
+        done
     '
     extra_run_args="-v $static:/static:ro,Z -e PYRI_WEBUI_STATIC_DATA_DIR=/static"
 fi
