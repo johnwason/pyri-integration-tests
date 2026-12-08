@@ -423,6 +423,59 @@ def test_configuration_selector(webui, sim_devices, variable_storage):
         variable_storage.delete_configuration("it_web")
 
 
+def test_configuration_dropdowns_follow_add_and_delete(webui, sim_devices, variable_storage):
+    """A configuration added or deleted with a panel's dropdown shows in both panels' dropdowns, without reloading"""
+
+    def items(panel):
+        open_panel(webui, panel)
+        return webui.locator(".pyri-configuration:visible").first
+
+    def open_menu(dropdown):
+        dropdown.locator(".dropdown-toggle").click()
+        expect(dropdown.locator(".dropdown-menu")).to_be_visible()
+
+    def form_ok():
+        dialog = webui.locator(".pyri-dialog-form")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0)
+
+    try:
+        dropdown = items("Devices")
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: default", timeout=30000)
+        open_menu(dropdown)
+        dropdown.locator(".pyri-configuration-add .dropdown-item").click()
+        dialog = webui.locator(".pyri-dialog-form")
+        expect(dialog).to_be_visible(timeout=30000)
+        dialog.locator(".pyri-dialog-field-name input").fill("it_dropdown")
+        form_ok()  # It becomes the current configuration (the default)
+        expect(dropdown.locator(".dropdown-item", has_text="it_dropdown")).to_have_count(1, timeout=30000)
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: it_dropdown", timeout=30000)
+        assert variable_storage.getf_current_configuration() == "it_dropdown"
+        webui.keyboard.press("Escape")
+
+        dropdown = items("Globals")
+        expect(dropdown.locator(".dropdown-item", has_text="it_dropdown")).to_have_count(1, timeout=30000)
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: it_dropdown", timeout=30000)
+        open_menu(dropdown)
+        dropdown.locator(".dropdown-item", has_text="default").click()
+        expect(dropdown.locator(".dropdown-toggle")).to_contain_text("Configuration: default", timeout=30000)
+        open_menu(dropdown)
+        dropdown.locator(".pyri-configuration-delete .dropdown-item").click()
+        dialog = webui.locator(".pyri-dialog-form")
+        expect(dialog).to_be_visible(timeout=30000)
+        dialog.locator(".pyri-dialog-field-name select").select_option("it_dropdown")
+        form_ok()
+        expect(dropdown.locator(".dropdown-item", has_text="it_dropdown")).to_have_count(0, timeout=30000)
+        assert "it_dropdown" not in [c.name for c in variable_storage.getf_configurations()]
+
+        dropdown = items("Devices")
+        expect(dropdown.locator(".dropdown-item", has_text="it_dropdown")).to_have_count(0, timeout=30000)
+    finally:
+        if "it_dropdown" in [c.name for c in variable_storage.getf_configurations()]:
+            variable_storage.setf_current_configuration("default")
+            variable_storage.delete_configuration("it_dropdown")
+
+
 def test_camera_list_follows_devices(webui, sim_devices):
     """The Cameras list shows cameras added and removed in the device manager, without Refresh Table"""
     device_manager = sim_devices
