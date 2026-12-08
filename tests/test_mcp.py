@@ -2,6 +2,7 @@
 services. Skipped when pyri-mcp isn't installed."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import anyio
 import numpy as np
@@ -43,7 +44,10 @@ def _run(mcp_server, fn):
         async with Client(mcp_server, read_timeout_seconds=60) as client:
             await fn(client)
 
-    anyio.run(main)
+    # In a thread of its own: with the browser tests, pytest-playwright's sync API keeps an asyncio loop running in
+    # this thread, and anyio.run refuses to start another
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(anyio.run, main).result()
 
 
 def test_mcp_tools(mcp_server):
