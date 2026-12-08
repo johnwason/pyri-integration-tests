@@ -1,5 +1,6 @@
 """Integration tests of the PyRI services, run by pyri-core, with the mini training simulator as the robot cell"""
 
+import json
 import time
 
 import numpy as np
@@ -179,11 +180,13 @@ def test_sandbox_blockly_procedure(variable_storage, sandbox):
 
 
 def _sim_joint_position(mini_sim):
+    """The simulator robot's joint position, in degrees (for readable test values)"""
     return np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position)
 
 
 def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
-    """robot_movej in a procedure moves the simulator robot through the robotics motion service"""
+    """robot_movej in a procedure moves the simulator robot through the robotics motion service. Joint positions
+    are in radians: robot_movej takes them and robot_get_joint_position returns them."""
     target = [10.0, -80.0, 80.0, -90.0, -80.0, 15.0]
     util.add_procedure(
         variable_storage,
@@ -191,14 +194,37 @@ def test_robot_movej(sim_devices, variable_storage, sandbox, mini_sim):
         "\n".join(
             [
                 "def test_movej():",
-                f"    robot_movej({target!r}, 100, True)",
+                f"    robot_movej({np.deg2rad(target).tolist()!r}, 100, True)",
                 "    print(robot_get_joint_position())",
             ]
         ),
         "pyri",
     )
-    util.run_procedure(sandbox, "test_movej", timeout=120)
+    res = util.run_procedure(sandbox, "test_movej", timeout=120)
     np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+    printed = json.loads(res.printed[-1])
+    np.testing.assert_allclose(printed, np.deg2rad(target), atol=0.01)
+
+
+def test_robot_movej_degrees(sim_devices, variable_storage, sandbox, mini_sim):
+    """A procedure that works in degrees converts with geometry_degrees_to_radians and
+    geometry_radians_to_degrees"""
+    target = [5.0, -85.0, 85.0, -90.0, -85.0, 10.0]
+    util.add_procedure(
+        variable_storage,
+        "test_movej_degrees",
+        "\n".join(
+            [
+                "def test_movej_degrees():",
+                f"    robot_movej(geometry_degrees_to_radians({target!r}), 100, True)",
+                "    print(geometry_radians_to_degrees(robot_get_joint_position()))",
+            ]
+        ),
+        "pyri",
+    )
+    res = util.run_procedure(sandbox, "test_movej_degrees", timeout=120)
+    np.testing.assert_allclose(_sim_joint_position(mini_sim), target, atol=0.5)
+    np.testing.assert_allclose(json.loads(res.printed[-1]), target, atol=0.5)
 
 
 def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
@@ -212,7 +238,7 @@ def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
         "\n".join(
             [
                 "def test_jog_start():",
-                "    robot_movej([10.0, -80.0, 80.0, -90.0, -80.0, 15.0], 100, True)",
+                "    robot_movej(geometry_degrees_to_radians([10.0, -80.0, 80.0, -90.0, -80.0, 15.0]), 100, True)",
             ]
         ),
         "pyri",
@@ -247,7 +273,8 @@ def test_jog_cartesian(sim_devices, variable_storage, sandbox, mini_sim):
 
 
 def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
-    """The same through a Blockly procedure, using the PyRI robotics blocks"""
+    """The same through a Blockly procedure, using the PyRI robotics blocks, with the joint position in degrees
+    converted by the degrees to radians block"""
     target = [0.0, -90.0, 90.0, -90.0, -90.0, 0.0]
     util.add_procedure(
         variable_storage,
@@ -269,18 +296,26 @@ def test_robot_movej_blockly(sim_devices, variable_storage, sandbox, mini_sim):
                                     "inputs": {
                                         "JOINT_VECTOR": {
                                             "block": {
-                                                "type": "lists_create_with",
-                                                "id": "list",
-                                                "extraState": {"itemCount": 6},
+                                                "type": "geometry_degrees_to_radians",
+                                                "id": "d2r",
                                                 "inputs": {
-                                                    f"ADD{i}": {
+                                                    "VALUE": {
                                                         "block": {
-                                                            "type": "math_number",
-                                                            "id": f"j{i}",
-                                                            "fields": {"NUM": v},
+                                                            "type": "lists_create_with",
+                                                            "id": "list",
+                                                            "extraState": {"itemCount": 6},
+                                                            "inputs": {
+                                                                f"ADD{i}": {
+                                                                    "block": {
+                                                                        "type": "math_number",
+                                                                        "id": f"j{i}",
+                                                                        "fields": {"NUM": v},
+                                                                    }
+                                                                }
+                                                                for i, v in enumerate(target)
+                                                            },
                                                         }
                                                     }
-                                                    for i, v in enumerate(target)
                                                 },
                                             }
                                         },

@@ -228,6 +228,49 @@ def test_jog_panel_position(webui, sim_devices, mini_sim):
     assert shown_tcp() != tcp_before, f"The tool position shown did not change: {tcp_before}"
 
 
+def test_jog_joint_pose_save_and_load(webui, sim_devices, variable_storage):
+    """The Jogging panel's standby editor is in degrees, and saves and loads joint poses in radians"""
+    open_panel(webui, "Jogging")
+    robot_select = webui.locator("select:visible").first
+    expect(robot_select.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+    robot_select.select_option("robot")
+    visible_button(webui, "Edit Standby").click()
+    editor = webui.locator("#joint_jog_standby_edit")
+    expect(editor.locator("#standby_j5_angle_in")).to_be_visible(timeout=30000)
+
+    def value(name):
+        try:
+            return list(variable_storage.getf_variable_value("globals", name).data)
+        except Exception:
+            return None
+
+    degrees = [10.0, -80.0, 80.0, -90.0, -80.0, 15.0]
+    for i, d in enumerate(degrees):
+        editor.locator(f"#standby_j{i}_angle_in").fill(str(d))
+    visible_button(webui, "Save Standby Joint Pose").click()
+    answer_prompt(webui, "jog_saved_pose")
+    try:
+        saved = util.wait_for(lambda: value("jog_saved_pose"), timeout=30, message="the joint pose was not saved")
+        np.testing.assert_allclose(saved, np.deg2rad(degrees))
+    finally:
+        variable_storage.delete_variable("globals", "jog_saved_pose")
+
+    loaded = [20.0, -70.0, 70.0, -100.0, -90.0, 5.0]
+    util.add_global(variable_storage, "jog_loaded_pose", "double[]", np.deg2rad(loaded), tags=["joint_pose"])
+    try:
+        visible_button(webui, "Refresh").click()
+        pose_select = editor.locator("select")
+        expect(pose_select.locator("option", has_text="jog_loaded_pose")).to_have_count(1, timeout=30000)
+        pose_select.select_option("jog_loaded_pose")
+        visible_button(webui, "Load Joint Pose").click()
+        for i, d in enumerate(loaded):
+            expect(editor.locator(f"#standby_j{i}_angle_in")).to_have_value(f"{d:.4f}", timeout=30000)
+    finally:
+        variable_storage.delete_variable("globals", "jog_loaded_pose")
+        visible_button(webui, "Cancel").click()
+        expect(editor).to_be_hidden()
+
+
 def test_jog_robot_touch(webui, sim_devices, mini_sim):
     """Jog joint 1 by holding J1- on a touchscreen: the robot moves while the button is held and stops when it is
     released, and a long press does not open the context menu"""

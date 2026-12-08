@@ -97,14 +97,14 @@ def add_procedure(var_storage, name, src, kind):
     )
 
 
-def add_global(var_storage, name, datatype, value):
+def add_global(var_storage, name, datatype, value, tags=()):
     persistence, protection = _var_consts(var_storage)
     var_storage.add_variable2(
         "globals",
         name,
         datatype,
         RR.VarValue(value, datatype),
-        [],
+        list(tags),
         {},
         persistence["normal"],
         None,
