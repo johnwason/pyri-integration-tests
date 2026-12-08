@@ -179,6 +179,31 @@ def test_sandbox_blockly_procedure(variable_storage, sandbox):
     assert res.result_code == "SUCCESS"
 
 
+def test_pose_rpy_radians(pyri_core, variable_storage, sandbox):
+    """Pose roll, pitch and yaw are in radians in the geometry sandbox functions (REP 103), and procedures that
+    work in degrees convert"""
+    util.add_procedure(
+        variable_storage,
+        "test_pose_rpy",
+        "\n".join(
+            [
+                "def test_pose_rpy():",
+                "    p = geometry_pose_new(1, 2, 3, 0.1, 0.2, 0.3)",
+                "    print(geometry_pose_component_get(p, 'X'))",
+                "    print(geometry_pose_component_get(p, 'R_R'))",
+                "    print(geometry_pose_component_get(p, 'R_P'))",
+                "    print(geometry_pose_component_get(p, 'R_Y'))",
+                "    p = geometry_pose_component_set(p, 'R_Y', geometry_degrees_to_radians(90))",
+                "    print(geometry_radians_to_degrees(geometry_pose_component_get(p, 'R_Y')))",
+            ]
+        ),
+        "pyri",
+    )
+    res = util.run_procedure(sandbox, "test_pose_rpy")
+    np.testing.assert_allclose([float(v) for v in res.printed[:4]], [1, 0.1, 0.2, 0.3], atol=1e-9)
+    assert float(res.printed[4]) == pytest.approx(90)
+
+
 def _sim_joint_position(mini_sim):
     """The simulator robot's joint position, in degrees (for readable test values)"""
     return np.rad2deg(mini_sim.robot_state.PeekInValue()[0].joint_position)
