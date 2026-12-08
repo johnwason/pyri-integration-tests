@@ -5,6 +5,9 @@
 #
 # The PyRI packages themselves are not in the image: run_tests.sh installs them from the source tree when the
 # container starts (with --no-index --no-deps), so the tests run with no network access (--network none).
+#
+# pip's downloads are kept in a build cache (RUN --mount=type=cache), not in the image, so a rebuild after a change
+# here downloads only what changed.
 ARG PYTHON_VERSION=3.14
 FROM docker.io/library/python:${PYTHON_VERSION}-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-glx0 libx11-xcb1 \
         libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core libgssapi-krb5-2 procps \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir --root-user-action=ignore \
+RUN --mount=type=cache,target=/root/.cache/pip pip install --root-user-action=ignore \
         # Build tools for installing the PyRI packages offline (--no-build-isolation)
         setuptools wheel hatchling \
         # PyRI runtime dependencies
@@ -28,6 +31,6 @@ RUN pip install --no-cache-dir --root-user-action=ignore \
 FROM base AS browser
 # The tests set HOME, so the browsers go in a fixed directory
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN pip install --no-cache-dir --root-user-action=ignore playwright pytest-playwright \
+RUN --mount=type=cache,target=/root/.cache/pip pip install --root-user-action=ignore playwright pytest-playwright \
     && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
