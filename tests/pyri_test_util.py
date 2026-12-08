@@ -6,6 +6,7 @@ import uuid
 
 import RobotRaconteur as RR
 from RobotRaconteur.Client import RRN
+from pyri.util.variable_storage import new_variable_definition
 
 SIM_ROBOT_URL = "rr+tcp://localhost:52511?service=robot"
 SIM_GRIPPER_URL = "rr+tcp://localhost:52521?service=gripper"
@@ -81,36 +82,36 @@ def add_procedure(var_storage, name, src, kind):
     persistence, protection = _var_consts(var_storage)
     if not isinstance(src, str):
         src = json.dumps(src)
-    var_storage.add_variable2(
-        "procedure",
-        name,
-        "string",
-        RR.VarValue(src, "string"),
-        [kind],
-        {},
-        persistence["const"],
-        None,
-        protection["read_write"],
-        [],
-        "integration test",
+    var_storage.add_variable3(
+        new_variable_definition(
+            RRN,
+            var_storage,
+            "procedure",
+            name,
+            "string",
+            RR.VarValue(src, "string"),
+            [kind],
+            persistence=persistence["const"],
+            doc="integration test",
+        ),
         True,
     )
 
 
 def add_global(var_storage, name, datatype, value, tags=()):
     persistence, protection = _var_consts(var_storage)
-    var_storage.add_variable2(
-        "globals",
-        name,
-        datatype,
-        RR.VarValue(value, datatype),
-        list(tags),
-        {},
-        persistence["normal"],
-        None,
-        protection["read_write"],
-        [],
-        "integration test",
+    var_storage.add_variable3(
+        new_variable_definition(
+            RRN,
+            var_storage,
+            "globals",
+            name,
+            datatype,
+            RR.VarValue(value, datatype),
+            list(tags),
+            persistence=persistence["normal"],
+            doc="integration test",
+        ),
         True,
     )
 

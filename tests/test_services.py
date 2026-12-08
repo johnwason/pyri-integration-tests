@@ -8,6 +8,7 @@ import pytest
 import RobotRaconteur as RR
 
 import pyri_test_util as util
+from pyri.util.variable_storage import new_variable_definition
 
 
 def test_default_devices_active(pyri_core):
@@ -376,18 +377,18 @@ def test_program_master(variable_storage, sandbox, program_master):
 
     program = util.make_program(program_master, [("step_a", "program_step_a"), ("step_b", "program_step_b")])
     persistence, protection = util._var_consts(variable_storage)
-    variable_storage.add_variable2(
-        "program",
-        "main",
-        "tech.pyri.program_master.PyriProgram",
-        RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
-        ["program"],
-        {},
-        persistence["const"],
-        None,
-        protection["read_write"],
-        [],
-        "integration test",
+    variable_storage.add_variable3(
+        new_variable_definition(
+            RR.RobotRaconteurNode.s,
+            variable_storage,
+            "program",
+            "main",
+            "tech.pyri.program_master.PyriProgram",
+            RR.VarValue(program, "tech.pyri.program_master.PyriProgram"),
+            ["program"],
+            persistence=persistence["const"],
+            doc="integration test",
+        ),
         True,
     )
     program_master.load_program("main")
