@@ -59,6 +59,43 @@ def test_variable_storage(variable_storage):
     assert "test_number" not in variable_storage.getf_variable_names("globals")
 
 
+def test_variable_changes(variable_storage):
+    """getf_variable_changes reports changes to variables as they happen, filtered by a MongoDB query"""
+    change_types = {
+        v: k
+        for k, v in RR.RobotRaconteurNode.s.GetConstants("tech.pyri.variable_storage", variable_storage)[
+            "VariableChangeType"
+        ].items()
+    }
+    gen = variable_storage.getf_variable_changes('{"device": "globals", "name": "changes_test"}')
+    try:
+        util.add_global(variable_storage, "other_changes_test", "string", "x")  # Filtered out
+        util.add_global(variable_storage, "changes_test", "string", "a")
+        variable_storage.setf_variable_value("globals", "changes_test", RR.VarValue("b", "string"))
+        info = variable_storage.getf_variable_info("globals", "changes_test")
+        variable_storage.delete_variable("globals", "changes_test")
+        got = []
+        t = time.monotonic()
+        while len(got) < 3 and time.monotonic() - t < 30:
+            res = gen.Next()
+            assert res.complete
+            got.extend(res.changes)
+        assert [(change_types[c.change_type], c.name) for c in got] == [
+            ("added", "changes_test"),
+            ("value", "changes_test"),
+            ("deleted", "changes_test"),
+        ]
+        # A change carries the variable's updated_on, so a client can tell whether it has the latest value
+        assert got[1].updated_on[0]["seconds"] == info.updated_on[0]["seconds"]
+        assert got[1].updated_on[0]["nanoseconds"] == info.updated_on[0]["nanoseconds"]
+    finally:
+        gen.Close()
+        variable_storage.delete_variable("globals", "other_changes_test")
+
+    with pytest.raises(RR.InvalidArgumentException):
+        variable_storage.getf_variable_changes('{"name": {"$regex": "x"}}')
+
+
 def test_sandbox_pyri_procedure(variable_storage, sandbox):
     util.add_procedure(
         variable_storage,

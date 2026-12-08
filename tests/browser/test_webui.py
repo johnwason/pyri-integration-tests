@@ -274,6 +274,47 @@ def test_jog_robot_touch(webui, sim_devices, mini_sim):
     assert all(context_menus), f"A context menu was not cancelled: {context_menus}"
 
 
+def exact_cell(webui, text):
+    # A table cell, or in a narrow window, where bootstrap-table shows each row as a card, a card's value
+    return webui.locator(":is(td, .card-view-value):visible", has_text=re.compile(f"^\\s*{re.escape(text)}\\s*$"))
+
+
+def test_lists_follow_changes(webui, variable_storage):
+    """The Procedures and Globals lists show procedures and globals added and deleted elsewhere (another WebUI, the
+    VS Code extension, a script), without Refresh Table: they follow the variable storage's changes"""
+
+    def cell(text):
+        return exact_cell(webui, text)
+
+    open_panel(webui, "Procedures")
+    util.add_procedure(variable_storage, "made_elsewhere", "def made_elsewhere():\n    pass\n", "pyri")
+    expect(cell("made_elsewhere")).to_have_count(1, timeout=30000)
+    variable_storage.delete_variable("procedure", "made_elsewhere")
+    expect(cell("made_elsewhere")).to_have_count(0, timeout=30000)
+
+    open_panel(webui, "Globals")
+    util.add_global(variable_storage, "global_made_elsewhere", "string", "x")
+    expect(cell("global_made_elsewhere")).to_have_count(1, timeout=30000)
+    variable_storage.delete_variable("globals", "global_made_elsewhere")
+    expect(cell("global_made_elsewhere")).to_have_count(0, timeout=30000)
+
+
+def test_camera_list_follows_devices(webui, sim_devices):
+    """The Cameras list shows cameras added and removed in the device manager, without Refresh Table"""
+    device_manager = sim_devices
+    camera = next(
+        d.device for d in device_manager.getf_detected_devices() if str(d.device.name) == util.SIM_DEVICES["camera"]
+    )
+    open_panel(webui, "Cameras")
+    cell = exact_cell(webui, "camera_added_elsewhere")
+    device_manager.add_device(camera, "camera_added_elsewhere", [])
+    try:
+        expect(cell).to_have_count(1, timeout=60000)
+    finally:
+        device_manager.remove_device("camera_added_elsewhere")
+    expect(cell).to_have_count(0, timeout=60000)
+
+
 def test_camera_view(webui, sim_devices, pyri_logs):
     """Open the simulator camera in the Cameras panel and see an image"""
     open_panel(webui, "Cameras")
