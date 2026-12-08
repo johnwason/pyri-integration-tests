@@ -342,7 +342,7 @@ def test_lists_follow_changes(webui, variable_storage):
     expect(cell("global_made_elsewhere")).to_have_count(0, timeout=30000)
 
 
-def test_globals_bundles_and_show_quiet(webui, variable_storage):
+def test_globals_bundles_and_show_quiet(webui, variable_storage, pyri_logs):
     """The Globals list shows a bundle as a row that expands to its members; quiet globals show only in an expanded
     bundle, or with Show quiet"""
 
@@ -357,10 +357,27 @@ def test_globals_bundles_and_show_quiet(webui, variable_storage):
         expect(cell("web_bundle_b")).to_have_count(1)
         expect(cell("web_bundle_a")).to_have_count(0)
 
-        toggle = webui.locator("tr:visible", has=cell("web_bundle")).locator(".pyri_bundle_toggle")
+        bundle_row = webui.locator("tr:visible", has=cell("web_bundle"))
+        toggle = bundle_row.locator(".pyri_bundle_toggle")
         toggle.click()
         expect(cell("web_bundle_a")).to_have_count(1, timeout=10000)
         expect(cell("web_bundle_b")).to_have_count(2)
+        # The bundle's color is a stripe on the left of the row's first cell only, not a line at every column
+        expect(bundle_row).to_have_class(re.compile(r"\bpyri-bundle-row\b"))
+        stripes = bundle_row.locator("td").evaluate_all(
+            "cells => cells.map(c => getComputedStyle(c).boxShadow !== 'none' || c.style.borderLeft !== '')"
+        )
+        assert stripes[0] and not any(stripes[1:]), stripes
+        webui.screenshot(path=pyri_logs / "globals_bundle_rows.png")
+        # The same in table view (the table's toggle button switches between the views)
+        webui.locator("button[name=toggle]:visible").first.click()
+        expect(bundle_row.locator("td")).not_to_have_count(1)
+        stripes = bundle_row.locator("td").evaluate_all(
+            "cells => cells.map(c => getComputedStyle(c).boxShadow !== 'none' || c.style.borderLeft !== '')"
+        )
+        assert stripes[0] and not any(stripes[1:]), stripes
+        webui.screenshot(path=pyri_logs / "globals_bundle_rows_table.png")
+        webui.locator("button[name=toggle]:visible").first.click()
         toggle.click()
         expect(cell("web_bundle_a")).to_have_count(0, timeout=10000)
 
