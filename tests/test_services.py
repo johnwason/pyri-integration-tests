@@ -243,6 +243,76 @@ def test_sandbox_blockly_procedure(variable_storage, sandbox):
     assert res.result_code == "SUCCESS"
 
 
+def test_sandbox_tags_bundles_configurations(variable_storage, sandbox):
+    """The sandbox functions for tags, bundles, configurations and queries"""
+    src = "\n".join(
+        [
+            "def test_sandbox_tags():",
+            '    global_variable_add("sbx_b", "number", 2.0, "temporary", None, ["bundle:sbx=2"])',
+            '    global_variable_add("sbx_a", "number", 1.0, "temporary", None, ["bundle:sbx=1"])',
+            '    global_variable_add("sbx_c", "string", "c", "temporary", None)',
+            '    global_bundle_add("sbx", "sbx_c", 10)',
+            '    print(global_bundle_variables("sbx"))',
+            '    print("sbx" in global_bundle_names())',
+            '    global_variable_tag_add("sbx_a", "kind:joint_pose")',
+            '    print(global_variable_tags("sbx_a"))',
+            '    print(global_variables_with_tag("kind:joint_pose"))',
+            '    print(global_variable_query({"tags": "kind:joint_pose", "tag": {"$elemMatch": {"category": "bundle", "name": "sbx"}}}))',
+            '    print(global_variable_query_count({"$expr": {"$eq": [{"$indexOfBytes": ["$name", "sbx_"]}, 0]}}))',
+            '    global_variable_tag_remove("sbx_a", "kind:joint_pose")',
+            '    global_bundle_remove("sbx", "sbx_c")',
+            '    print(global_bundle_variables("sbx"))',
+            "    print(config_current())",
+            '    print(global_variable_get_for_config("sbx_b", "default"))',
+            '    for n in ["sbx_a", "sbx_b", "sbx_c"]:',
+            "        global_variable_delete(n)",
+        ]
+    )
+    util.add_procedure(variable_storage, "test_sandbox_tags", src, "pyri")
+    res = util.run_procedure(sandbox, "test_sandbox_tags")
+    assert list(res.printed) == [
+        "['sbx_a', 'sbx_b', 'sbx_c']",
+        "True",
+        "['bundle:sbx=1', 'kind:joint_pose']",
+        "['sbx_a']",
+        "['sbx_a']",
+        "3",
+        "['sbx_a', 'sbx_b']",
+        "default",
+        "2.0",
+    ]
+
+
+def test_sandbox_tags_blocks(variable_storage, sandbox):
+    """The Globals blocks for configurations and tags"""
+    util.add_global(variable_storage, "blk_tagged", "string", "x", tags=["bundle:blk"])
+
+    def block(block_type, fields=None, inputs=None, next_block=None):
+        b = {"type": block_type, "id": block_type + str(id(fields)), "fields": fields or {}}
+        if inputs:
+            b["inputs"] = inputs
+        if next_block:
+            b["next"] = {"block": next_block}
+        return b
+
+    def print_block(value, next_block=None):
+        return block("text_print", inputs={"TEXT": {"block": value}}, next_block=next_block)
+
+    stack = print_block(
+        block("config_current"),
+        print_block(block("global_variables_with_tag", {"TAG": "bundle:blk"})),
+    )
+    proc = block("procedures_defnoreturn", {"NAME": "test_tags_blocks"}, {"STACK": {"block": stack}})
+    util.add_procedure(
+        variable_storage, "test_tags_blocks", {"blocks": {"languageVersion": 0, "blocks": [proc]}}, "blockly"
+    )
+    try:
+        res = util.run_procedure(sandbox, "test_tags_blocks")
+        assert list(res.printed) == ["default", "['blk_tagged']"]
+    finally:
+        variable_storage.delete_variable("globals", "blk_tagged")
+
+
 def test_pose_rpy_radians(pyri_core, variable_storage, sandbox):
     """Pose roll, pitch and yaw are in radians in the geometry sandbox functions (REP 103), and procedures that
     work in degrees convert"""
