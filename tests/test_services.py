@@ -718,3 +718,52 @@ def test_configuration_refused_while_program_runs(variable_storage, sandbox, pro
     finally:
         variable_storage.setf_current_configuration("default")
         variable_storage.delete_configuration("it_refused")
+
+
+def test_variable_storage_starts_with_existing_database(tmp_path, pyri_env):
+    """The variable storage service starts on a database that already has variables (as on a second run of
+    pyri-core): it opens the database before it registers its robdefs"""
+    import subprocess
+    import sys
+
+    import RobotRaconteurCompanion as RRC
+    from pyri.plugins import robdef as robdef_plugins
+    from pyri.variable_storage.storage import VariableStorageDB
+
+    db_file = tmp_path / "existing.db"
+    node = RR.RobotRaconteurNode()
+    node.Init(1)
+    try:
+        RRC.RegisterStdRobDefServiceTypes(node)
+        robdef_plugins.register_all_plugin_robdefs(node)
+        db = VariableStorageDB(f"sqlite:///{db_file}", node=node)
+        db.RRServiceObjectInit(None, "")
+        db.add_variable3(new_variable_definition(node, None, "globals", "existing", "string", "x"), False)
+        db.close()
+    finally:
+        node.Shutdown()
+
+    log = tmp_path / "variable_storage.txt"
+    with open(log, "w") as f:
+        p = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "pyri.variable_storage",
+                f"--db-file={db_file}",
+                "--robotraconteur-tcp-port=59951",
+                "--robotraconteur-nodename=pyri_variable_storage_restart_test",
+            ],
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            env=pyri_env,
+        )
+        try:
+            time.sleep(8)
+            assert p.poll() is None, f"The variable storage exited:\n{log.read_text()}"
+        finally:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
