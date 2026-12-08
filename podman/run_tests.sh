@@ -35,6 +35,10 @@ fi
 
 PACKAGES="pyri-common pyri-variable-storage pyri-device-manager pyri-devices-states pyri-sandbox pyri-program-master
 pyri-robotics pyri-vision pyri-core pyri-integration-tests"
+# The MCP server (a repository of its own) is tested when it is in the workspace
+if [ -f "$src/pyri-mcp/pyproject.toml" ]; then
+    PACKAGES="$PACKAGES pyri-mcp"
+fi
 BROWSER_PACKAGES="pyri-common pyri-webui-browser pyri-robotics-browser pyri-vision-browser"
 # The packages whose webui_resources.json declare the browser packages and the JavaScript packages
 DECLARING_PACKAGES="pyri-webui-resources pyri-webui-server pyri-robotics pyri-vision"

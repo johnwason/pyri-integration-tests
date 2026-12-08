@@ -25,6 +25,8 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --root-user-action=ig
         opencv-contrib-python-headless shapely sanic "drekar-launch>=0.1.5" "drekar-launch-process>=0.1.3" \
         # The mini training simulator (0.3.0 added --headless)
         "robotraconteur-mini-training-sim>=0.3.0" \
+        # pyri-mcp (the MCP server; mcp 2 renamed FastMCP to MCPServer)
+        "mcp>=2.3,<3" \
         # Tests
         pytest
 
