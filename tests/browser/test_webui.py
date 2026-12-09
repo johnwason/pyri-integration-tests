@@ -612,13 +612,13 @@ def test_globals_edit_simple_variables(webui, variable_storage, pyri_logs):
 
         _edit_global(webui, "web_edit_int16s")
         dialog = _form(webui)
-        value = dialog.locator(".pyri-dialog-field-value input")
+        value = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input")
         expect(value).to_have_value("1, 2")
         value.fill("3, 40000")  # Out of range for int16
         dialog.locator(".pyri-dialog-ok").click()
         dialog = _form(webui)
         expect(dialog.locator(".pyri-dialog-error")).to_contain_text("out of range", timeout=30000)
-        dialog.locator(".pyri-dialog-field-value input").fill("3, -4")
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("3, -4")
         dialog.locator(".pyri-dialog-ok").click()
         expect(dialog).to_have_count(0, timeout=30000)
         data = _wait_for_value(
@@ -629,7 +629,7 @@ def test_globals_edit_simple_variables(webui, variable_storage, pyri_logs):
         _edit_global(webui, "web_edit_config")
         dialog = _form(webui)
         expect(dialog.locator(".pyri-dialog-message")).to_contain_text("configuration: default")
-        dialog.locator(".pyri-dialog-field-value input").fill("4.25")
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("4.25")
         webui.screenshot(path=pyri_logs / "globals_edit_per_configuration.png")
         dialog.locator(".pyri-dialog-ok").click()
         expect(dialog).to_have_count(0, timeout=30000)
@@ -648,6 +648,72 @@ def test_globals_edit_simple_variables(webui, variable_storage, pyri_logs):
         expect(alert).to_have_count(0)
     finally:
         for name in ("web_edit_string", "web_edit_int16s", "web_edit_config", "web_edit_map"):
+            try:
+                variable_storage.delete_variable("globals", name)
+            except Exception:
+                pass
+
+
+def test_globals_joint_pose_dialogs(webui, sim_devices, variable_storage, pyri_logs):
+    """New Variable's Joint Pose and the edit button of a joint pose: in degrees, stored in radians; a pose can come
+    from the robot's current position; saving an unchanged pose keeps it exactly"""
+
+    def value(name):
+        return variable_storage.getf_variable_value("globals", name).data
+
+    # The robot's state is known once the Jogging panel lists it
+    open_panel(webui, "Jogging")
+    expect(webui.locator("select:visible").first.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+
+    original = np.array([0.1234567890123, -1.0, 1.5, -0.5, 0.25, 3.0])
+    util.add_global(variable_storage, "web_jp_edit", "double[]", original, tags=["kind:joint_pose"])
+    try:
+        # New: from the robot's current position, which the angles field starts with
+        dialog = _new_global(webui, "Joint Pose", "web_jp_robot")
+        prefilled = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").input_value()
+        robot_deg = [float(x) for x in prefilled.split(",")]
+        assert len(robot_deg) == 6, prefilled
+        dialog.locator(".pyri-dialog-field-source select").select_option("robot:robot")
+        webui.screenshot(path=pyri_logs / "globals_new_joint_pose.png")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        expect(exact_cell(webui, "web_jp_robot")).to_have_count(1, timeout=30000)
+        info = variable_storage.getf_variable_info("globals", "web_jp_robot")
+        assert info.datatype == "double[]" and "kind:joint_pose" in list(info.tags)
+        np.testing.assert_allclose(value("web_jp_robot"), np.deg2rad(robot_deg), atol=1e-3)
+
+        # New: typed in degrees, after an invalid entry
+        dialog = _new_global(webui, "Joint Pose", "web_jp_typed")
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("10, x")
+        dialog.locator(".pyri-dialog-ok").click()
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-error")).to_contain_text("isn't a number", timeout=30000)
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("10, -80, 80, -90, -80, 15")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        expect(exact_cell(webui, "web_jp_typed")).to_have_count(1, timeout=30000)
+        np.testing.assert_allclose(value("web_jp_typed"), np.deg2rad([10, -80, 80, -90, -80, 15]))
+
+        # Edit: shown in degrees; saved unchanged, the radians are kept exactly
+        _edit_global(webui, "web_jp_edit")
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-message")).to_contain_text("Edit Joint Pose")
+        field = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input")
+        expect(field).to_have_value("7.073553, -57.29578, 85.943669, -28.64789, 14.323945, 171.887339")
+        webui.screenshot(path=pyri_logs / "globals_edit_joint_pose.png")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        webui.wait_for_timeout(1000)
+        np.testing.assert_array_equal(value("web_jp_edit"), original)
+
+        _edit_global(webui, "web_jp_edit")
+        dialog = _form(webui)
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("1 2 3 4 5 6")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        _wait_for_value(webui, lambda: np.round(value("web_jp_edit"), 12), np.round(np.deg2rad([1, 2, 3, 4, 5, 6]), 12))
+    finally:
+        for name in ("web_jp_edit", "web_jp_robot", "web_jp_typed"):
             try:
                 variable_storage.delete_variable("globals", name)
             except Exception:
