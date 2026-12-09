@@ -830,6 +830,56 @@ def test_program_step_procedure_picker(webui, variable_storage):
         variable_storage.delete_variable("procedure", "picker_test_proc")
 
 
+def test_program_step_add_jump(webui, variable_storage):
+    """The step editor's Add Jump form, over the step editor's b-modal, takes the keyboard (the modal must not take
+    the focus back) and adds a jump to an existing step"""
+    util.add_procedure(variable_storage, "jump_test_proc", "def jump_test_proc():\n    pass\n", "pyri")
+    modal = webui.locator("#program_main_edit_step_modal")
+    step_name = None
+    try:
+        open_panel(webui, "Main")
+        visible_button(webui, "Add Step").click()
+        expect(modal).to_be_visible(timeout=30000)
+        step_name = modal.locator("#program_main_edit_step_name").input_value()
+        modal.locator(".program_main_select_procedure").click()
+        picker = webui.locator(".pyri-dialog-select")
+        expect(picker).to_be_visible(timeout=30000)
+        # Typed with the keyboard, not fill(): fill() sets the value even when the input doesn't have the focus
+        webui.keyboard.type("jump_test_pr")
+        expect(picker.locator(".pyri-dialog-input")).to_have_value("jump_test_pr")
+        picker.locator('.pyri-dialog-select-item[data-name="jump_test_proc"]').dblclick()
+        expect(picker).to_have_count(0)
+        expect(modal.locator("#program_main_edit_step_procedure")).to_have_value("jump_test_proc")
+        modal.locator("footer button", has_text="OK").click()
+        expect(modal).to_be_hidden(timeout=30000)
+
+        visible_button(webui, "Add Step").click()
+        expect(modal).to_be_visible(timeout=30000)
+        modal.locator(".program_main_add_jump").click()
+        form = webui.locator(".pyri-dialog-form")
+        expect(form).to_be_visible(timeout=30000)
+        webui.keyboard.type("RETRY")
+        expect(form.locator(".pyri-dialog-field-result input")).to_have_value("RETRY")
+        step_select = form.locator(".pyri-dialog-field-step select")
+        step_select.focus()
+        expect(step_select).to_be_focused()
+        step_select.select_option(step_name)
+        form.locator(".pyri-dialog-ok").click()
+        expect(form).to_have_count(0)
+        expect(modal.locator("#program_main_edit_step_next_steps")).to_have_value(
+            re.compile(f"RETRY jump {step_name}$")
+        )
+    finally:
+        if modal.is_visible():
+            modal.locator("footer button", has_text="Cancel").click()
+            expect(modal).to_be_hidden()
+        if step_name:  # Drop the unsaved step
+            card = webui.locator("#program_main_panel .card", has=webui.locator(".card-header", has_text=step_name))
+            card.locator(".delete_step").click()
+            expect(card).to_have_count(0)
+        variable_storage.delete_variable("procedure", "jump_test_proc")
+
+
 def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_storage):
     """The PyRI editor's Globals and Devices buttons insert code that names a picked global or device"""
     util.add_global(variable_storage, "picker_test_global", "double", 1.5)
