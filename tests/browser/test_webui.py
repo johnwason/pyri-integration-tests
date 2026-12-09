@@ -880,6 +880,132 @@ def test_program_step_add_jump(webui, variable_storage):
         variable_storage.delete_variable("procedure", "jump_test_proc")
 
 
+def _stored(variable_storage, device, name):
+    try:
+        return variable_storage.getf_variable_value(device, name).data
+    except Exception:
+        return None
+
+
+def test_ctrl_s_saves_pyri_procedure(webui, variable_storage):
+    """Ctrl+S in the PyRI editor saves the procedure, instead of opening the browser's save dialog"""
+    name = "webui_ctrl_s_pyri"
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New PyRI").click()
+        answer_prompt(webui, name)
+        frame = editor_frame_with(webui, "/pyri_editor.html", "editorReady()", f"getValue().includes('def {name}')")
+        src = f'def {name}():\n    print("saved with ctrl-s")\n'
+        frame.evaluate("src => setValue(src)", src)
+        frame.locator(".monaco-editor .view-lines").click()
+        webui.keyboard.press("Control+s")
+        util.wait_for(
+            lambda: _stored(variable_storage, "procedure", name) == src,
+            timeout=30,
+            message="Ctrl+S did not save the procedure",
+        )
+    finally:
+        variable_storage.delete_variable("procedure", name)
+
+
+def test_ctrl_s_saves_blockly_procedure(webui, variable_storage):
+    """Ctrl+S in the Blockly editor saves the procedure"""
+    name = "webui_ctrl_s_blockly"
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New Blockly").click()
+        answer_prompt(webui, name)
+        frame = editor_frame_with(
+            webui, "/pyri_blockly_workspace.html", "blocklyReady()", f"getBlocklyJsonText().includes('{name}')"
+        )
+        procedure = {
+            "blocks": {
+                "languageVersion": 0,
+                "blocks": [
+                    {
+                        "type": "procedures_defnoreturn",
+                        "id": "proc",
+                        "x": 20,
+                        "y": 20,
+                        "fields": {"NAME": name},
+                        "inputs": {
+                            "STACK": {
+                                "block": {
+                                    "type": "text_print",
+                                    "id": "print",
+                                    "inputs": {
+                                        "TEXT": {
+                                            "shadow": {
+                                                "type": "text",
+                                                "id": "text",
+                                                "fields": {"TEXT": "saved with ctrl-s"},
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        },
+                    }
+                ],
+            }
+        }
+        frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
+        expect(frame.locator(".blocklyText", has_text="saved with ctrl-s").first).to_be_visible()
+        # The workspace background, away from the blocks
+        frame.locator("svg.blocklySvg").first.click(position={"x": 400, "y": 300})
+        webui.keyboard.press("Control+s")
+        util.wait_for(
+            lambda: "saved with ctrl-s" in (_stored(variable_storage, "procedure", name) or ""),
+            timeout=30,
+            message="Ctrl+S did not save the procedure",
+        )
+    finally:
+        variable_storage.delete_variable("procedure", name)
+
+
+def test_ctrl_s_saves_main_program(webui, variable_storage):
+    """Ctrl+S in the Main panel saves the program"""
+
+    def stored_step_names():
+        program = _stored(variable_storage, "program", "main")
+        return [s.step_name for s in program.steps] if program is not None else []
+
+    util.add_procedure(variable_storage, "ctrl_s_test_proc", "def ctrl_s_test_proc():\n    pass\n", "pyri")
+    modal = webui.locator("#program_main_edit_step_modal")
+    step_name = None
+    try:
+        open_panel(webui, "Main")
+        visible_button(webui, "Add Step").click()
+        expect(modal).to_be_visible(timeout=30000)
+        step_name = modal.locator("#program_main_edit_step_name").input_value()
+        modal.locator("#program_main_edit_step_procedure").fill("ctrl_s_test_proc")
+        modal.locator("footer button", has_text="OK").click()
+        expect(modal).to_be_hidden(timeout=30000)
+
+        # A click on the panel's background moves the focus into the panel
+        webui.locator("#program_main_panel .card-body", has_text="Start").first.click()
+        webui.keyboard.press("Control+s")
+        util.wait_for(lambda: step_name in stored_step_names(), timeout=30, message="Ctrl+S did not save the program")
+
+        card = webui.locator("#program_main_panel .card", has=webui.locator(".card-header", has_text=step_name))
+        card.locator(".delete_step").click()
+        expect(card).to_have_count(0)
+        webui.keyboard.press("Control+s")
+        util.wait_for(
+            lambda: step_name not in stored_step_names(), timeout=30, message="Ctrl+S did not save the program"
+        )
+        step_name = None
+    finally:
+        if modal.is_visible():
+            modal.locator("footer button", has_text="Cancel").click()
+            expect(modal).to_be_hidden()
+        if step_name:  # Drop the step, if the test failed before it did
+            card = webui.locator("#program_main_panel .card", has=webui.locator(".card-header", has_text=step_name))
+            if card.count():
+                card.locator(".delete_step").click()
+        variable_storage.delete_variable("procedure", "ctrl_s_test_proc")
+
+
 def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_storage):
     """The PyRI editor's Globals and Devices buttons insert code that names a picked global or device"""
     util.add_global(variable_storage, "picker_test_global", "double", 1.5)
