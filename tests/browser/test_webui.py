@@ -31,6 +31,30 @@ def answer_prompt(page, answer, delay_ms=0):
     expect(dialog).to_have_count(0)
 
 
+def answer_picker(page, name, listed=True):
+    """Answer the WebUI's name picker (dialogs.select_name): click the listed name, or type a new one"""
+    dialog = page.locator(".pyri-dialog-select")
+    expect(dialog).to_be_visible(timeout=30000)
+    if listed:
+        item = dialog.locator(f'.pyri-dialog-select-item[data-name="{name}"]')
+        expect(item).to_be_visible(timeout=30000)
+        item.click()
+        expect(dialog.locator(".pyri-dialog-input")).to_have_value(name)
+    else:
+        dialog.locator(".pyri-dialog-input").fill(name)
+    dialog.locator(".pyri-dialog-ok").click()
+    expect(dialog).to_have_count(0)
+
+
+def answer_form_select(page, field, value):
+    """Choose value in the select field of the WebUI's in-page form dialog, and press OK"""
+    dialog = page.locator(".pyri-dialog-form")
+    expect(dialog).to_be_visible(timeout=30000)
+    dialog.locator(f".pyri-dialog-field-{field} select").select_option(value)
+    dialog.locator(".pyri-dialog-ok").click()
+    expect(dialog).to_have_count(0)
+
+
 def editor_frame(page, html_name):
     """The newest editor iframe (pyri_editor.html or pyri_blockly_workspace.html)"""
 
@@ -248,7 +272,7 @@ def test_jog_joint_pose_save_and_load(webui, sim_devices, variable_storage):
     for i, d in enumerate(degrees):
         editor.locator(f"#standby_j{i}_angle_in").fill(str(d))
     visible_button(webui, "Save Standby Joint Pose").click()
-    answer_prompt(webui, "jog_saved_pose")
+    answer_picker(webui, "jog_saved_pose", listed=False)
     try:
         saved = util.wait_for(lambda: value("jog_saved_pose"), timeout=30, message="the joint pose was not saved")
         np.testing.assert_allclose(saved, np.deg2rad(degrees))
@@ -759,6 +783,121 @@ def test_camera_view(webui, sim_devices, pyri_logs):
     size = view.evaluate("el => [el.pyriImageView.imageWidth, el.pyriImageView.imageHeight]")
     (pyri_logs / "camera_view.txt").write_text(f"{fps:.1f} frames/s shown, image {size[0]}x{size[1]}\n")
     webui.screenshot(path=pyri_logs / "camera_view.png")
+
+
+def test_program_step_procedure_picker(webui, variable_storage):
+    """The program step editor's procedure field has a picker, and asks before saving a step whose procedure doesn't
+    exist"""
+    util.add_procedure(variable_storage, "picker_test_proc", "def picker_test_proc():\n    pass\n", "pyri")
+    try:
+        open_panel(webui, "Main")
+        visible_button(webui, "Add Step").click()
+        modal = webui.locator("#program_main_edit_step_modal")
+        expect(modal).to_be_visible(timeout=30000)
+        modal.locator(".program_main_select_procedure").click()
+        answer_picker(webui, "picker_test_proc")
+        expect(modal.locator("#program_main_edit_step_procedure")).to_have_value("picker_test_proc")
+
+        modal.locator("#program_main_edit_step_procedure").fill("no_such_picker_proc")
+        modal.locator("footer button", has_text="OK").click()
+        confirm = webui.locator(".pyri-dialog-confirm")
+        expect(confirm).to_contain_text("no_such_picker_proc", timeout=30000)
+        confirm.locator(".pyri-dialog-cancel").click()
+        expect(confirm).to_have_count(0)
+        expect(modal).to_be_visible()
+        modal.locator("footer button", has_text="Cancel").click()
+        expect(modal).to_be_hidden()
+    finally:
+        variable_storage.delete_variable("procedure", "picker_test_proc")
+
+
+def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_storage):
+    """The PyRI editor's Globals and Devices buttons insert code that names a picked global or device"""
+    util.add_global(variable_storage, "picker_test_global", "double", 1.5)
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New PyRI").click()
+        answer_prompt(webui, "webui_picker_test")
+        frame = editor_frame(webui, "/pyri_editor.html")
+        frame.wait_for_function("editorReady()", timeout=60000)
+        frame.wait_for_function("getValue().includes('def webui_picker_test')", timeout=60000)
+        frame.evaluate("src => setValue(src)", "")
+
+        webui.locator(".insert_global:visible").click()
+        answer_picker(webui, "picker_test_global")
+        answer_form_select(webui, "kind", "get")
+        frame.wait_for_function("getValue().includes('global_variable_get(\"picker_test_global\")')", timeout=30000)
+
+        frame.evaluate("src => setValue(src)", "")
+        webui.locator(".insert_global:visible").click()
+        answer_picker(webui, "picker_test_global")
+        answer_form_select(webui, "kind", "add")
+        frame.wait_for_function(
+            'getValue().includes(\'global_variable_add("picker_test_global", "number", 1.5, "normal", None)\')',
+            timeout=30000,
+        )
+
+        frame.evaluate("src => setValue(src)", "")
+        webui.locator(".insert_device:visible").click()
+        answer_picker(webui, "robot")
+        frame.wait_for_function("getValue().includes('\"robot\"')", timeout=30000)
+    finally:
+        variable_storage.delete_variable("globals", "picker_test_global")
+
+
+def test_blockly_global_name_picker(webui, variable_storage):
+    """Clicking a Blockly global variable name field opens the name picker; the picked name is saved and compiled"""
+    util.add_global(variable_storage, "picker_blockly_global", "string", "picked by the Blockly name picker")
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New Blockly").click()
+        answer_prompt(webui, "webui_blockly_picker_test")
+        frame = editor_frame(webui, "/pyri_blockly_workspace.html")
+        frame.wait_for_function("blocklyReady()", timeout=60000)
+        frame.wait_for_function("getBlocklyJsonText().includes('procedures_defnoreturn')", timeout=60000)
+        procedure = {
+            "blocks": {
+                "languageVersion": 0,
+                "blocks": [
+                    {
+                        "type": "procedures_defnoreturn",
+                        "id": "proc",
+                        "x": 20,
+                        "y": 20,
+                        "fields": {"NAME": "webui_blockly_picker_test"},
+                        "inputs": {
+                            "STACK": {
+                                "block": {
+                                    "type": "text_print",
+                                    "id": "print",
+                                    "inputs": {
+                                        "TEXT": {
+                                            "block": {
+                                                "type": "global_variable_get",
+                                                "id": "get",
+                                                "fields": {"NAME": "global_name"},
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        },
+                    }
+                ],
+            }
+        }
+        frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
+        frame.locator(".blocklyText", has_text="global_name").first.click()
+        answer_picker(webui, "picker_blockly_global")
+        frame.wait_for_function("getBlocklyJsonText().includes('picker_blockly_global')", timeout=30000)
+        expect(frame.locator(".blocklyText", has_text="picker_blockly_global").first).to_be_visible()
+        visible_button(webui, "Save").click()
+        webui.wait_for_timeout(1000)
+        visible_button(webui, "Run").click()
+        open_panel(webui, "Output")
+        expect(webui.get_by_text("picked by the Blockly name picker").first).to_be_visible(timeout=60000)
+    finally:
+        variable_storage.delete_variable("globals", "picker_blockly_global")
 
 
 def test_no_console_tracebacks(webui):
