@@ -3,6 +3,7 @@ PyRI services and the simulator through Robot Raconteur"""
 
 import json
 import re
+import time
 
 import numpy as np
 from playwright.sync_api import expect
@@ -31,8 +32,9 @@ def answer_prompt(page, answer, delay_ms=0):
     expect(dialog).to_have_count(0)
 
 
-def answer_picker(page, name, listed=True):
-    """Answer the WebUI's name picker (dialogs.select_name): click the listed name, or type a new one"""
+def answer_picker(page, name, listed=True, screenshot=None):
+    """Answer the WebUI's name picker (dialogs.select_name): click the listed name, or type a new one. screenshot: a
+    path for a screenshot of the picker with the name selected"""
     dialog = page.locator(".pyri-dialog-select")
     expect(dialog).to_be_visible(timeout=30000)
     if listed:
@@ -40,6 +42,8 @@ def answer_picker(page, name, listed=True):
         expect(item).to_be_visible(timeout=30000)
         item.click()
         expect(dialog.locator(".pyri-dialog-input")).to_have_value(name)
+        if screenshot:
+            page.screenshot(path=screenshot)
     else:
         dialog.locator(".pyri-dialog-input").fill(name)
     dialog.locator(".pyri-dialog-ok").click()
@@ -70,6 +74,21 @@ def editor_frame(page, html_name):
         page.wait_for_timeout(200)
     assert frame is not None, f"No {html_name} frame"
     return frame
+
+
+def editor_frame_with(page, html_name, ready_js, content_js, timeout_ms=60000):
+    """The editor iframe (pyri_editor.html or pyri_blockly_workspace.html) whose content_js is true, such as the one
+    of a procedure, when other tests have left editors open"""
+    t_end = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < t_end:
+        for f in reversed([f for f in page.frames if f.url.endswith(html_name)]):
+            try:
+                if f.evaluate(f"() => !!({ready_js}) && !!({content_js})"):
+                    return f
+            except Exception:
+                pass  # Still loading
+        page.wait_for_timeout(200)
+    raise AssertionError(f"No {html_name} frame with {content_js}")
 
 
 def test_webui_loads(webui):
@@ -818,9 +837,9 @@ def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_st
         open_panel(webui, "Procedures")
         visible_button(webui, "New PyRI").click()
         answer_prompt(webui, "webui_picker_test")
-        frame = editor_frame(webui, "/pyri_editor.html")
-        frame.wait_for_function("editorReady()", timeout=60000)
-        frame.wait_for_function("getValue().includes('def webui_picker_test')", timeout=60000)
+        frame = editor_frame_with(
+            webui, "/pyri_editor.html", "editorReady()", "getValue().includes('def webui_picker_test')"
+        )
         frame.evaluate("src => setValue(src)", "")
 
         webui.locator(".insert_global:visible").click()
@@ -845,16 +864,19 @@ def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_st
         variable_storage.delete_variable("globals", "picker_test_global")
 
 
-def test_blockly_global_name_picker(webui, variable_storage):
+def test_blockly_global_name_picker(webui, variable_storage, pyri_logs):
     """Clicking a Blockly global variable name field opens the name picker; the picked name is saved and compiled"""
     util.add_global(variable_storage, "picker_blockly_global", "string", "picked by the Blockly name picker")
     try:
         open_panel(webui, "Procedures")
         visible_button(webui, "New Blockly").click()
         answer_prompt(webui, "webui_blockly_picker_test")
-        frame = editor_frame(webui, "/pyri_blockly_workspace.html")
-        frame.wait_for_function("blocklyReady()", timeout=60000)
-        frame.wait_for_function("getBlocklyJsonText().includes('procedures_defnoreturn')", timeout=60000)
+        frame = editor_frame_with(
+            webui,
+            "/pyri_blockly_workspace.html",
+            "blocklyReady()",
+            "getBlocklyJsonText().includes('webui_blockly_picker_test')",
+        )
         procedure = {
             "blocks": {
                 "languageVersion": 0,
@@ -888,7 +910,7 @@ def test_blockly_global_name_picker(webui, variable_storage):
         }
         frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
         frame.locator(".blocklyText", has_text="global_name").first.click()
-        answer_picker(webui, "picker_blockly_global")
+        answer_picker(webui, "picker_blockly_global", screenshot=pyri_logs / "blockly_name_picker.png")
         frame.wait_for_function("getBlocklyJsonText().includes('picker_blockly_global')", timeout=30000)
         expect(frame.locator(".blocklyText", has_text="picker_blockly_global").first).to_be_visible()
         visible_button(webui, "Save").click()
