@@ -342,6 +342,28 @@ def test_lists_follow_changes(webui, variable_storage):
     expect(cell("global_made_elsewhere")).to_have_count(0, timeout=30000)
 
 
+def test_procedure_copy_runs(webui, variable_storage, sandbox):
+    """Copy Procedure in the Procedures list: the copy's function is renamed with it, so the copy runs (the sandbox
+    runs the function named after the procedure)"""
+    name, copy = "webui_copy_source", "webui_copy_test"
+    util.add_procedure(variable_storage, name, f"def {name}():\n    print('copied in the WebUI')\n", "pyri")
+    try:
+        open_panel(webui, "Procedures")
+        row = webui.locator("tr:visible", has=exact_cell(webui, name))
+        expect(row).to_have_count(1, timeout=30000)
+        row.locator(".procedure_list_copy").click()
+        answer_prompt(webui, copy)
+        expect(exact_cell(webui, copy)).to_have_count(1, timeout=30000)
+        assert variable_storage.getf_variable_value("procedure", copy).data.startswith(f"def {copy}():")
+        assert "copied in the WebUI" in "\n".join(util.run_procedure(sandbox, copy).printed)
+    finally:
+        for n in (name, copy):
+            try:
+                variable_storage.delete_variable("procedure", n)
+            except Exception:
+                pass
+
+
 def test_globals_bundles_and_show_quiet(webui, variable_storage, pyri_logs):
     """The Globals list shows a bundle as a row that expands to its members; quiet globals show only in an expanded
     bundle, or with Show quiet"""

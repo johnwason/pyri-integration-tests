@@ -9,7 +9,6 @@ the pytest temporary directory. The fixture prints their location at the end of 
 """
 
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -46,12 +45,6 @@ def _stop(p, timeout):
     p.log_file.close()
 
 
-def _console_script(name):
-    exe = shutil.which(name, path=str(Path(sys.executable).parent)) or shutil.which(name)
-    assert exe is not None, f"{name} is not installed"
-    return exe
-
-
 @pytest.fixture(scope="session")
 def pyri_logs(tmp_path_factory):
     log_dir = os.environ.get("PYRI_TEST_LOG_DIR")
@@ -82,7 +75,7 @@ def pyri_env(tmp_path_factory, pyri_logs):
 def mini_sim(pyri_env, pyri_logs):
     """The mini training simulator, headless. Yields a client connection to the sim robot."""
     p = _start(
-        [_console_script("robotraconteur-mini-training-sim"), "--headless"], pyri_logs / "mini_sim.txt", pyri_env
+        [util.console_script("robotraconteur-mini-training-sim"), "--headless"], pyri_logs / "mini_sim.txt", pyri_env
     )
     try:
         robot = util.wait_connect(util.SIM_ROBOT_URL, timeout=60, process=p, log_path=pyri_logs / "mini_sim.txt")
@@ -96,7 +89,7 @@ def pyri_core(mini_sim, pyri_env, pyri_logs, tmp_path_factory):
     """pyri-core with all the PyRI services and the default devices. Yields a client connection to the device
     manager."""
     db_file = tmp_path_factory.mktemp("db") / "pyri.db"
-    p = _start([_console_script("pyri-core"), f"--db-file={db_file}"], pyri_logs / "pyri_core.txt", pyri_env)
+    p = _start([util.console_script("pyri-core"), f"--db-file={db_file}"], pyri_logs / "pyri_core.txt", pyri_env)
     try:
         device_manager = util.wait_connect(
             util.DEVICE_MANAGER_URL, timeout=60, process=p, log_path=pyri_logs / "pyri_core.txt"
