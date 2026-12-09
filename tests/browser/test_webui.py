@@ -905,6 +905,7 @@ def test_ctrl_s_saves_pyri_procedure(webui, variable_storage):
             message="Ctrl+S did not save the procedure",
         )
     finally:
+        close_tab(webui, name)
         variable_storage.delete_variable("procedure", name)
 
 
@@ -960,6 +961,7 @@ def test_ctrl_s_saves_blockly_procedure(webui, variable_storage):
             message="Ctrl+S did not save the procedure",
         )
     finally:
+        close_tab(webui, name)
         variable_storage.delete_variable("procedure", name)
 
 
@@ -1004,6 +1006,174 @@ def test_ctrl_s_saves_main_program(webui, variable_storage):
             if card.count():
                 card.locator(".delete_step").click()
         variable_storage.delete_variable("procedure", "ctrl_s_test_proc")
+
+
+def close_tab(page, name):
+    """Close the panel tab name, so the tabs of later tests don't overflow the tab bar"""
+    title = page.locator(".lm_title", has_text=re.compile(f"^{re.escape(name)}( \u2022)?$"))
+    tab = page.locator(".lm_tab", has=title)
+    expect(tab).to_have_count(1)
+    tab.locator(".lm_close_tab").click()
+    expect(tab).to_have_count(0)
+
+
+def tab_title(page, name):
+    """The title of the panel tab name, with or without the unsaved-changes mark"""
+    return page.locator(".lm_tab .lm_title", has_text=re.compile(f"^{re.escape(name)}( \u2022)?$")).first
+
+
+def answer_save_first(page, yes):
+    """Answer the "Save first?" dialog that Run shows for unsaved changes: Yes or Cancel"""
+    dialog = page.locator(".pyri-dialog-confirm", has_text="Save first?")
+    expect(dialog).to_be_visible(timeout=30000)
+    expect(dialog.locator(".pyri-dialog-ok")).to_have_text("Yes")
+    expect(dialog.locator(".pyri-dialog-cancel")).to_have_text("Cancel")
+    dialog.locator(".pyri-dialog-ok" if yes else ".pyri-dialog-cancel").click()
+    expect(dialog).to_have_count(0)
+
+
+def test_pyri_editor_modified(webui, variable_storage):
+    """The PyRI editor's tab shows unsaved changes, and Run asks "Save first?": Cancel runs nothing, Yes saves and
+    runs"""
+    name = "webui_modified_pyri"
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New PyRI").click()
+        answer_prompt(webui, name)
+        frame = editor_frame_with(webui, "/pyri_editor.html", "editorReady()", f"getValue().includes('def {name}')")
+        tab = tab_title(webui, name)
+        expect(tab).to_have_text(name, timeout=30000)
+        stored = _stored(variable_storage, "procedure", name)
+
+        src = f'def {name}():\n    print("modified and " + "saved by run")\n'
+        frame.evaluate("src => setValue(src)", src)
+        expect(tab).to_have_text(f"{name} \u2022")
+
+        visible_button(webui, "Run").click()
+        answer_save_first(webui, yes=False)
+        webui.wait_for_timeout(1000)
+        assert _stored(variable_storage, "procedure", name) == stored
+        expect(tab).to_have_text(f"{name} \u2022")
+
+        visible_button(webui, "Run").click()
+        answer_save_first(webui, yes=True)
+        expect(tab).to_have_text(name, timeout=30000)
+        assert _stored(variable_storage, "procedure", name) == src
+        open_panel(webui, "Output")
+        expect(webui.get_by_text("modified and saved by run").first).to_be_visible(timeout=60000)
+
+        # Undoing back to the saved text clears the mark
+        tab.click()
+        frame.evaluate("src => setValue(src)", src + "# more\n")
+        expect(tab).to_have_text(f"{name} \u2022")
+        frame.evaluate("src => setValue(src)", src)
+        expect(tab).to_have_text(name)
+    finally:
+        close_tab(webui, name)
+        variable_storage.delete_variable("procedure", name)
+
+
+def test_blockly_editor_modified(webui, variable_storage):
+    """The Blockly editor's tab shows unsaved changes, and Run saves them after "Save first?" """
+    name = "webui_modified_blockly"
+    try:
+        open_panel(webui, "Procedures")
+        visible_button(webui, "New Blockly").click()
+        answer_prompt(webui, name)
+        frame = editor_frame_with(
+            webui, "/pyri_blockly_workspace.html", "blocklyReady()", f"getBlocklyJsonText().includes('{name}')"
+        )
+        tab = tab_title(webui, name)
+        # Loading the procedure is not a change
+        webui.wait_for_timeout(1000)
+        expect(tab).to_have_text(name)
+
+        procedure = {
+            "blocks": {
+                "languageVersion": 0,
+                "blocks": [
+                    {
+                        "type": "procedures_defnoreturn",
+                        "id": "proc",
+                        "x": 20,
+                        "y": 20,
+                        "fields": {"NAME": name},
+                        "inputs": {
+                            "STACK": {
+                                "block": {
+                                    "type": "text_print",
+                                    "id": "print",
+                                    "inputs": {
+                                        "TEXT": {
+                                            "shadow": {
+                                                "type": "text",
+                                                "id": "text",
+                                                "fields": {"TEXT": "blockly saved by run"},
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        },
+                    }
+                ],
+            }
+        }
+        frame.evaluate("src => setBlocklyJsonText(src)", json.dumps(procedure))
+        expect(tab).to_have_text(f"{name} \u2022", timeout=30000)
+
+        visible_button(webui, "Run").click()
+        answer_save_first(webui, yes=True)
+        expect(tab).to_have_text(name, timeout=30000)
+        assert "blockly saved by run" in _stored(variable_storage, "procedure", name)
+        open_panel(webui, "Output")
+        expect(webui.get_by_text("blockly saved by run").first).to_be_visible(timeout=60000)
+    finally:
+        close_tab(webui, name)
+        variable_storage.delete_variable("procedure", name)
+
+
+def test_main_program_modified(webui, variable_storage):
+    """The Main panel's tab shows unsaved changes, and Run asks "Save first?"; Cancel neither saves nor runs"""
+    util.add_procedure(variable_storage, "modified_test_proc", "def modified_test_proc():\n    pass\n", "pyri")
+    modal = webui.locator("#program_main_edit_step_modal")
+    step_name = None
+    stored = _stored(variable_storage, "program", "main")
+    stored_names = [s.step_name for s in stored.steps] if stored is not None else None
+    try:
+        open_panel(webui, "Main")
+        tab = tab_title(webui, "Main")
+        expect(tab).to_have_text("Main")
+        visible_button(webui, "Add Step").click()
+        expect(modal).to_be_visible(timeout=30000)
+        step_name = modal.locator("#program_main_edit_step_name").input_value()
+        modal.locator("#program_main_edit_step_procedure").fill("modified_test_proc")
+        modal.locator("footer button", has_text="OK").click()
+        expect(modal).to_be_hidden(timeout=30000)
+        expect(tab).to_have_text("Main \u2022")
+
+        for button in ["Run", "Step One"]:
+            visible_button(webui, button).click()
+            answer_save_first(webui, yes=False)
+        webui.wait_for_timeout(1000)
+        stored = _stored(variable_storage, "program", "main")
+        assert ([s.step_name for s in stored.steps] if stored is not None else None) == stored_names
+
+        # Deleting the new step is back to the saved program
+        card = webui.locator("#program_main_panel .card", has=webui.locator(".card-header", has_text=step_name))
+        card.locator(".delete_step").click()
+        expect(card).to_have_count(0)
+        step_name = None
+        expect(tab).to_have_text("Main")
+    finally:
+        if modal.is_visible():
+            modal.locator("footer button", has_text="Cancel").click()
+            expect(modal).to_be_hidden()
+        if step_name:
+            card = webui.locator("#program_main_panel .card", has=webui.locator(".card-header", has_text=step_name))
+            if card.count():
+                card.locator(".delete_step").click()
+        variable_storage.delete_variable("procedure", "modified_test_proc")
 
 
 def test_pyri_editor_globals_and_devices_buttons(webui, sim_devices, variable_storage):
