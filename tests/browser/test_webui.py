@@ -498,6 +498,228 @@ def test_configuration_dropdowns_follow_add_and_delete(webui, sim_devices, varia
             variable_storage.delete_configuration("it_dropdown")
 
 
+def _form(webui):
+    dialog = webui.locator(".pyri-dialog-form")
+    expect(dialog).to_be_visible(timeout=30000)
+    return dialog
+
+
+def _new_global(webui, type_label, name):
+    """Globals → New Variable, choose the type and name: the type's dialog opens"""
+    open_panel(webui, "Globals")
+    visible_button(webui, "New Variable").click()
+    modal = webui.locator("#new_variable_modal")
+    expect(modal).to_be_visible(timeout=30000)
+    modal.locator("#new-variable-type-select").select_option(label=type_label)
+    modal.locator("#new-variable-name-input").fill(name)
+    modal.locator("button", has_text="Create").click()
+    expect(modal).to_be_hidden(timeout=30000)
+    return _form(webui)
+
+
+def _edit_global(webui, name):
+    open_panel(webui, "Globals")
+    row = webui.locator("tr:visible", has=exact_cell(webui, name))
+    expect(row).to_have_count(1, timeout=30000)
+    row.locator(".globals_table_open").click()
+
+
+def _wait_for_value(webui, read, expected, timeout_ms=30000):
+    """Wait for the stored value: a dialog closes before its value is saved"""
+    for _ in range(timeout_ms // 200):
+        value = read()
+        if np.array_equal(np.asarray(value), np.asarray(expected)):
+            return value
+        webui.wait_for_timeout(200)
+    assert False, f"{value!r} != {expected!r}"
+
+
+def test_globals_new_simple_variables(webui, variable_storage, pyri_logs):
+    """New Variable creates the simple types (Number, Integer, Boolean, String, Number Array and Matrix) from their
+    dialogs; invalid input shows the form again with the text kept and why"""
+    cases = [
+        ("Number", "web_new_number", "2.5", "double", np.array([2.5])),
+        ("Integer", "web_new_integer", "-7", "int32", np.array([-7], dtype=np.int32)),
+        ("Boolean", "web_new_bool", True, "bool", np.array([True])),
+        ("String", "web_new_string", "line 1\nline 2", "string", "line 1\nline 2"),
+        ("Number Array", "web_new_array", "1, 2.5 3", "double[]", np.array([1.0, 2.5, 3.0])),
+        ("Matrix", "web_new_matrix", "1 2\n3 4", "double[*]", np.array([[1.0, 2.0], [3.0, 4.0]])),
+    ]
+    try:
+        for label, name, entered, datatype, expected in cases:
+            dialog = _new_global(webui, label, name)
+            value = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input")
+            if isinstance(entered, bool):
+                value.set_checked(entered)
+            else:
+                value.fill(entered)
+            dialog.locator(".pyri-dialog-field-doc input").fill(f"{label} doc")
+            if label == "Matrix":
+                webui.screenshot(path=pyri_logs / "globals_new_matrix.png")
+            dialog.locator(".pyri-dialog-ok").click()
+            expect(dialog).to_have_count(0, timeout=30000)
+            expect(exact_cell(webui, name)).to_have_count(1, timeout=30000)
+            info = variable_storage.getf_variable_info("globals", name)
+            assert info.datatype == datatype
+            assert info.doc == f"{label} doc"
+            data = variable_storage.getf_variable_value("globals", name).data
+            if isinstance(expected, str):
+                assert data == expected
+            else:
+                assert data.dtype == expected.dtype
+                np.testing.assert_array_equal(data, expected)
+
+        # A ragged matrix: the form shows again, with the error and the text kept
+        dialog = _new_global(webui, "Matrix", "web_new_bad")
+        value = dialog.locator(".pyri-dialog-field-value textarea")
+        value.fill("1 2\n3")
+        dialog.locator(".pyri-dialog-ok").click()
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-error")).to_contain_text("same number of values", timeout=30000)
+        expect(dialog.locator(".pyri-dialog-field-value textarea")).to_have_value("1 2\n3")
+        webui.screenshot(path=pyri_logs / "globals_new_error.png")
+        dialog.locator(".pyri-dialog-cancel").click()
+        expect(dialog).to_have_count(0)
+        assert len(variable_storage.filter_variables("globals", "web_new_bad", [])) == 0
+    finally:
+        for _, name, *_ in cases:
+            try:
+                variable_storage.delete_variable("globals", name)
+            except Exception:
+                pass
+
+
+def test_globals_edit_simple_variables(webui, variable_storage, pyri_logs):
+    """The Globals list's edit button opens the editor of the variable's type: the simple types, also those New
+    Variable doesn't offer (int16[]), and a per-configuration variable's value for the current configuration. A type
+    with no editor says so"""
+    util.add_global(variable_storage, "web_edit_string", "string", "old")
+    util.add_global(variable_storage, "web_edit_int16s", "int16[]", np.array([1, 2], dtype=np.int16))
+    util.add_global(variable_storage, "web_edit_config", "double", np.array([1.0]))
+    variable_storage.setf_variable_per_configuration("globals", "web_edit_config", True)
+    util.add_global(variable_storage, "web_edit_map", "double{string}", {"a": 1.0})
+    try:
+        _edit_global(webui, "web_edit_string")
+        dialog = _form(webui)
+        value = dialog.locator(".pyri-dialog-field-value textarea")
+        expect(value).to_have_value("old")
+        value.fill("new\ntext")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        _wait_for_value(
+            webui, lambda: variable_storage.getf_variable_value("globals", "web_edit_string").data, "new\ntext"
+        )
+
+        _edit_global(webui, "web_edit_int16s")
+        dialog = _form(webui)
+        value = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input")
+        expect(value).to_have_value("1, 2")
+        value.fill("3, 40000")  # Out of range for int16
+        dialog.locator(".pyri-dialog-ok").click()
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-error")).to_contain_text("out of range", timeout=30000)
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("3, -4")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        data = _wait_for_value(
+            webui, lambda: variable_storage.getf_variable_value("globals", "web_edit_int16s").data, [3, -4]
+        )
+        assert data.dtype == np.int16
+
+        _edit_global(webui, "web_edit_config")
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-message")).to_contain_text("configuration: default")
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("4.25")
+        webui.screenshot(path=pyri_logs / "globals_edit_per_configuration.png")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        _wait_for_value(
+            webui,
+            lambda: (
+                variable_storage.getf_variable_value_for_configuration("globals", "web_edit_config", "default").data
+            ),
+            [4.25],
+        )
+
+        _edit_global(webui, "web_edit_map")
+        alert = webui.locator(".pyri-dialog-alert")
+        expect(alert).to_contain_text("There is no editor", timeout=30000)
+        alert.locator(".pyri-dialog-ok").click()
+        expect(alert).to_have_count(0)
+    finally:
+        for name in ("web_edit_string", "web_edit_int16s", "web_edit_config", "web_edit_map"):
+            try:
+                variable_storage.delete_variable("globals", name)
+            except Exception:
+                pass
+
+
+def test_globals_joint_pose_dialogs(webui, sim_devices, variable_storage, pyri_logs):
+    """New Variable's Joint Pose and the edit button of a joint pose: in degrees, stored in radians; a pose can come
+    from the robot's current position; saving an unchanged pose keeps it exactly"""
+
+    def value(name):
+        return variable_storage.getf_variable_value("globals", name).data
+
+    # The robot's state is known once the Jogging panel lists it
+    open_panel(webui, "Jogging")
+    expect(webui.locator("select:visible").first.locator("option", has_text="robot")).to_have_count(1, timeout=60000)
+
+    original = np.array([0.1234567890123, -1.0, 1.5, -0.5, 0.25, 3.0])
+    util.add_global(variable_storage, "web_jp_edit", "double[]", original, tags=["kind:joint_pose"])
+    try:
+        # New: from the robot's current position, which the angles field starts with
+        dialog = _new_global(webui, "Joint Pose", "web_jp_robot")
+        prefilled = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").input_value()
+        robot_deg = [float(x) for x in prefilled.split(",")]
+        assert len(robot_deg) == 6, prefilled
+        dialog.locator(".pyri-dialog-field-source select").select_option("robot:robot")
+        webui.screenshot(path=pyri_logs / "globals_new_joint_pose.png")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        expect(exact_cell(webui, "web_jp_robot")).to_have_count(1, timeout=30000)
+        info = variable_storage.getf_variable_info("globals", "web_jp_robot")
+        assert info.datatype == "double[]" and "kind:joint_pose" in list(info.tags)
+        np.testing.assert_allclose(value("web_jp_robot"), np.deg2rad(robot_deg), atol=1e-3)
+
+        # New: typed in degrees, after an invalid entry
+        dialog = _new_global(webui, "Joint Pose", "web_jp_typed")
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("10, x")
+        dialog.locator(".pyri-dialog-ok").click()
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-error")).to_contain_text("isn't a number", timeout=30000)
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("10, -80, 80, -90, -80, 15")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        expect(exact_cell(webui, "web_jp_typed")).to_have_count(1, timeout=30000)
+        np.testing.assert_allclose(value("web_jp_typed"), np.deg2rad([10, -80, 80, -90, -80, 15]))
+
+        # Edit: shown in degrees; saved unchanged, the radians are kept exactly
+        _edit_global(webui, "web_jp_edit")
+        dialog = _form(webui)
+        expect(dialog.locator(".pyri-dialog-message")).to_contain_text("Edit Joint Pose")
+        field = dialog.locator(".pyri-dialog-field-value .pyri-dialog-input")
+        expect(field).to_have_value("7.073553, -57.29578, 85.943669, -28.64789, 14.323945, 171.887339")
+        webui.screenshot(path=pyri_logs / "globals_edit_joint_pose.png")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        webui.wait_for_timeout(1000)
+        np.testing.assert_array_equal(value("web_jp_edit"), original)
+
+        _edit_global(webui, "web_jp_edit")
+        dialog = _form(webui)
+        dialog.locator(".pyri-dialog-field-value .pyri-dialog-input").fill("1 2 3 4 5 6")
+        dialog.locator(".pyri-dialog-ok").click()
+        expect(dialog).to_have_count(0, timeout=30000)
+        _wait_for_value(webui, lambda: np.round(value("web_jp_edit"), 12), np.round(np.deg2rad([1, 2, 3, 4, 5, 6]), 12))
+    finally:
+        for name in ("web_jp_edit", "web_jp_robot", "web_jp_typed"):
+            try:
+                variable_storage.delete_variable("globals", name)
+            except Exception:
+                pass
+
+
 def test_camera_list_follows_devices(webui, sim_devices):
     """The Cameras list shows cameras added and removed in the device manager, without Refresh Table"""
     device_manager = sim_devices
